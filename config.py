@@ -1,0 +1,42 @@
+import os
+import json
+
+APP_NAME = "ZapretGUI"
+
+def get_appdata_dir():
+    base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    path = os.path.join(base, APP_NAME)
+    os.makedirs(path, exist_ok=True)
+    return path
+
+def get_zapret_dir():
+    path = os.path.join(get_appdata_dir(), "zapret")
+    os.makedirs(path, exist_ok=True)
+    return path
+
+def get_data_dir():
+    path = os.path.join(get_appdata_dir(), "data")
+    os.makedirs(path, exist_ok=True)
+    return path
+
+def get_settings_path():
+    return os.path.join(get_data_dir(), "settings.json")
+
+def load_settings():
+    path = get_settings_path()
+    if os.path.isfile(path):
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return {}
+
+def save_settings(data):
+    with open(get_settings_path(), "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+
+def get_last_choice():
+    return load_settings().get("last_bat")
+
+def set_last_choice(name):
+    s = load_settings()
+    s["last_bat"] = name
+    save_settings(s)

@@ -4,7 +4,8 @@ import threading
 
 import pystray
 
-from ui.icon import load_icon_image
+from ui import theme
+from ui.widgets.icon import load_icon_image
 
 WM_LBUTTONUP = 0x0202
 WM_RBUTTONUP = 0x0205
@@ -33,7 +34,7 @@ class TrayIcon:
     def __init__(self, tooltip, on_left_click, on_right_click):
         self._icon = _TrayIcon(
             "ZapretGUI",
-            load_icon_image(64),
+            load_icon_image(theme.TRAY_ICON_SIZE),
             tooltip,
             menu=pystray.Menu(),
             on_left_click=on_left_click,

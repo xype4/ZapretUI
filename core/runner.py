@@ -16,11 +16,11 @@ SEE_MASK_FLAG_NO_UI = 0x00000400
 
 # В general*.bat winws2 запускается через `start "zapret: %~n0" /min ...`,
 # что открывает отдельное окно консоли. Во временной копии bat заменяем это
-# на вызов core/launch_hidden.py, который поднимает winws2.exe скрыто
+# на вызов core/hidden_launcher.py, который поднимает winws2.exe скрыто
 # (ShellExecuteW("runas", ..., SW_HIDE)).
 _START_MIN_RE = re.compile(r'(?im)^([ \t]*)start\s+"[^"]*"\s+/min\s+')
 _HIDDEN_BAT_PREFIX = "_zapret_hidden_"
-_HIDDEN_LAUNCHER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "launch_hidden.py")
+_HIDDEN_LAUNCHER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hidden_launcher.py")
 
 _kernel32 = None
 _shell32 = None

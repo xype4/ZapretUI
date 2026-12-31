@@ -5,13 +5,8 @@ import tkinter as tk
 
 import customtkinter as ctk
 
-from ui.icon import load_icon_image
-
-MENU_BG = "#2b2b2b"
-MENU_HOVER = "#3f3f3f"
-MENU_TEXT = "#f0f0f0"
-HEADER_TEXT = "#d8d8d8"
-SEPARATOR_COLOR = "#4a4a4a"
+from ui import theme
+from ui.widgets.icon import load_icon_image
 
 
 def _apply_round_corners(window):
@@ -39,9 +34,9 @@ class TrayMenu:
         self._win = None
         self._hide_job = None
         self._icon_image = ctk.CTkImage(
-            light_image=load_icon_image(40),
-            dark_image=load_icon_image(40),
-            size=(22, 22),
+            light_image=load_icon_image(theme.TRAY_MENU_ICON_SOURCE_SIZE),
+            dark_image=load_icon_image(theme.TRAY_MENU_ICON_SOURCE_SIZE),
+            size=theme.TRAY_MENU_ICON_SIZE,
         )
 
     def visible(self):
@@ -60,26 +55,26 @@ class TrayMenu:
         win = tk.Toplevel(self.root)
         win.overrideredirect(True)
         win.attributes("-topmost", True)
-        win.configure(bg=MENU_BG)
+        win.configure(bg=theme.COLOR_TRAY_MENU_BG)
         self._win = win
 
-        container = ctk.CTkFrame(win, fg_color=MENU_BG, corner_radius=0)
-        container.pack(fill="both", expand=True, padx=8, pady=8)
+        container = ctk.CTkFrame(win, fg_color=theme.COLOR_TRAY_MENU_BG, corner_radius=0)
+        container.pack(fill="both", expand=True, padx=theme.TRAY_MENU_PAD, pady=theme.TRAY_MENU_PAD)
 
         header = ctk.CTkLabel(
             container,
             text=header_text,
             image=self._icon_image,
             compound="left",
-            fg_color=MENU_BG,
-            text_color=HEADER_TEXT,
-            font=("Segoe UI", 12),
+            fg_color=theme.COLOR_TRAY_MENU_BG,
+            text_color=theme.COLOR_TRAY_MENU_HEADER,
+            font=theme.FONT_TRAY_MENU,
             anchor="w",
-            height=32,
+            height=theme.TRAY_MENU_HEADER_HEIGHT,
         )
         header.pack(fill="x", padx=4, pady=(0, 4))
 
-        separator = tk.Frame(container, height=1, bg=SEPARATOR_COLOR)
+        separator = tk.Frame(container, height=1, bg=theme.COLOR_TRAY_MENU_SEPARATOR)
         separator.pack(fill="x", padx=4, pady=(0, 4))
 
         items = (
@@ -93,25 +88,25 @@ class TrayMenu:
                 text=text,
                 command=handler,
                 anchor="w",
-                height=32,
-                width=250,
-                corner_radius=6,
-                fg_color=MENU_BG,
-                hover_color=MENU_HOVER,
-                text_color=MENU_TEXT,
-                font=("Segoe UI", 12),
+                height=theme.TRAY_MENU_ITEM_HEIGHT,
+                width=theme.TRAY_MENU_BUTTON_WIDTH,
+                corner_radius=theme.TRAY_MENU_CORNER_RADIUS,
+                fg_color=theme.COLOR_TRAY_MENU_BG,
+                hover_color=theme.COLOR_TRAY_MENU_HOVER,
+                text_color=theme.COLOR_TRAY_MENU_TEXT,
+                font=theme.FONT_TRAY_MENU,
             )
             btn.pack(fill="x", padx=0, pady=1)
 
         win.update_idletasks()
-        width = max(win.winfo_reqwidth(), 270)
+        width = max(win.winfo_reqwidth(), theme.TRAY_MENU_MIN_WIDTH)
         height = win.winfo_reqheight()
         screen_w = win.winfo_screenwidth()
         screen_h = win.winfo_screenheight()
         pos_x = min(max(8, x - width // 2), screen_w - width - 8)
-        pos_y = y - height - 10
+        pos_y = y - height - theme.TRAY_MENU_OFFSET
         if pos_y < 8:
-            pos_y = min(y + 10, screen_h - height - 8)
+            pos_y = min(y + theme.TRAY_MENU_OFFSET, screen_h - height - 8)
         win.geometry(f"{width}x{height}+{pos_x}+{pos_y}")
         _apply_round_corners(win)
 

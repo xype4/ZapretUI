@@ -3,12 +3,7 @@ import tkinter as tk
 
 import customtkinter as ctk
 
-
-MENU_BG = "#1e1e1e"
-MENU_HOVER = "#2d5a88"
-MENU_TEXT = "#e6e6e6"
-SCROLL_COLOR = "#3a3a3a"
-SCROLL_HOVER = "#555555"
+from ui import theme
 
 
 class NestedDropdown:
@@ -41,15 +36,17 @@ class NestedDropdown:
         win.overrideredirect(True)
         win.attributes("-topmost", True)
         win.geometry(f"{width}x{height}+{x}+{y}")
-        win.configure(bg=MENU_BG)
+        win.configure(bg=theme.COLOR_MENU_BG)
         return win
 
     def _make_scrollable(self, parent, items, height_per_item, max_height, builder):
         """Создаёт CTkScrollableFrame или обычный CTkFrame в зависимости от количества элементов."""
-        needed = len(items) * height_per_item + 12
+        needed = len(items) * height_per_item + theme.DROPDOWN_MIN_HEIGHT_PAD
         if needed <= max_height:
             # всё помещается — обычный фрейм без скроллбара
-            frame = ctk.CTkFrame(parent, fg_color=MENU_BG, corner_radius=0)
+            frame = ctk.CTkFrame(
+                parent, fg_color=theme.COLOR_MENU_BG, corner_radius=0
+            )
             for it in items:
                 builder(frame, it)
             return frame, needed
@@ -57,10 +54,10 @@ class NestedDropdown:
         # нужен скролл
         frame = ctk.CTkScrollableFrame(
             parent,
-            fg_color=MENU_BG,
+            fg_color=theme.COLOR_MENU_BG,
             corner_radius=0,
-            scrollbar_button_color=SCROLL_COLOR,
-            scrollbar_button_hover_color=SCROLL_HOVER,
+            scrollbar_button_color=theme.COLOR_SCROLL,
+            scrollbar_button_hover_color=theme.COLOR_SCROLL_HOVER,
         )
         for it in items:
             builder(frame, it)
@@ -71,21 +68,26 @@ class NestedDropdown:
         y = self.button.winfo_rooty() + self.button.winfo_height()
 
         visible = [(c, items) for c, items in self.groups.items() if items]
-        height = min(len(visible) * 34 + 12, 400)
+        height = min(
+            len(visible) * theme.DROPDOWN_ROW_STEP + theme.DROPDOWN_MIN_HEIGHT_PAD,
+            theme.DROPDOWN_MAX_HEIGHT,
+        )
 
-        self.menu_win = self._make_popup(260, height, x, y)
+        self.menu_win = self._make_popup(
+            theme.DROPDOWN_WIDTH, height, x, y
+        )
 
         def build_category(parent, cat):
             btn = ctk.CTkButton(
                 parent,
                 text=f"{cat}  ▸",
                 anchor="w",
-                height=30,
+                height=theme.DROPDOWN_ITEM_HEIGHT,
                 corner_radius=0,
-                fg_color=MENU_BG,
-                hover_color=MENU_HOVER,
-                text_color=MENU_TEXT,
-                font=("Segoe UI", 12),
+                fg_color=theme.COLOR_MENU_BG,
+                hover_color=theme.COLOR_MENU_HOVER,
+                text_color=theme.COLOR_MENU_TEXT,
+                font=theme.FONT_MENU_CATEGORY,
             )
             btn.pack(fill="x", padx=2, pady=1)
             btn.bind("<Enter>", lambda e, c=cat: self._open_submenu(c))
@@ -94,8 +96,8 @@ class NestedDropdown:
         container, _ = self._make_scrollable(
             self.menu_win,
             [c for c, _ in visible],
-            height_per_item=34,
-            max_height=400,
+            height_per_item=theme.DROPDOWN_ROW_STEP,
+            max_height=theme.DROPDOWN_MAX_HEIGHT,
             builder=build_category,
         )
         container.pack(fill="both", expand=True, padx=1, pady=1)
@@ -166,24 +168,31 @@ class NestedDropdown:
         if not items or self.menu_win is None:
             return
 
-        x = self.menu_win.winfo_rootx() + self.menu_win.winfo_width() + 2
+        x = (
+            self.menu_win.winfo_rootx()
+            + self.menu_win.winfo_width()
+            + theme.DROPDOWN_GAP
+        )
         y = self.menu_win.winfo_rooty()
 
-        height = min(len(items) * 30 + 12, 420)
+        height = min(
+            len(items) * theme.SUBMENU_ROW_STEP + theme.DROPDOWN_MIN_HEIGHT_PAD,
+            theme.SUBMENU_MAX_HEIGHT,
+        )
 
-        self.sub_win = self._make_popup(300, height, x, y)
+        self.sub_win = self._make_popup(theme.SUBMENU_WIDTH, height, x, y)
 
         def build_item(parent, name):
             b = ctk.CTkButton(
                 parent,
                 text=name,
                 anchor="w",
-                height=28,
+                height=theme.SUBMENU_ITEM_HEIGHT,
                 corner_radius=0,
-                fg_color=MENU_BG,
-                hover_color=MENU_HOVER,
-                text_color=MENU_TEXT,
-                font=("Segoe UI", 11),
+                fg_color=theme.COLOR_MENU_BG,
+                hover_color=theme.COLOR_MENU_HOVER,
+                text_color=theme.COLOR_MENU_TEXT,
+                font=theme.FONT_MENU_ITEM,
                 command=lambda n=name: self._choose(n),
             )
             b.pack(fill="x", padx=2, pady=1)
@@ -191,8 +200,8 @@ class NestedDropdown:
         container, _ = self._make_scrollable(
             self.sub_win,
             items,
-            height_per_item=30,
-            max_height=420,
+            height_per_item=theme.SUBMENU_ROW_STEP,
+            max_height=theme.SUBMENU_MAX_HEIGHT,
             builder=build_item,
         )
         container.pack(fill="both", expand=True, padx=1, pady=1)

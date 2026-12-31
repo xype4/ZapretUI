@@ -1,1 +1,1 @@
-"""UI-слой Zapret GUI (Tkinter/CustomTkinter)."""
+﻿"""UI-слой Zapret GUI (Tkinter/CustomTkinter)."""

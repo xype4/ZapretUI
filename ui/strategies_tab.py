@@ -62,8 +62,8 @@ class StrategiesTab:
             command=on_toggle_run,
             width=theme.ACTION_BUTTON_WIDTH,
             height=theme.ACTION_BUTTON_HEIGHT,
-            fg_color=theme.COLOR_SUCCESS,
-            hover_color=theme.COLOR_SUCCESS_HOVER,
+            fg_color=theme.COLOR_GREEN_BUTTON,
+            hover_color=theme.COLOR_GREEN_BUTTON_HOVER,
             state="disabled",
         )
         self.run_btn.pack(anchor="w", pady=(0, theme.RUN_BUTTON_BOTTOM_PAD))
@@ -85,6 +85,24 @@ class StrategiesTab:
     # ---------- выбранная стратегия и кнопка запуска ----------
     def set_selected(self, name):
         self.menu_btn.configure(text=f"{name} ▾")
+
+    def set_launching(self, text="Запуск..."):
+        """Состояние запуска: кнопка неактивна, серым, с анимированными точками."""
+        self._run_button_style = "launching"
+        self.run_btn.configure(
+            state="disabled",
+            text=text,
+            fg_color=theme.COLOR_NEUTRAL_BG,
+            hover_color=theme.COLOR_NEUTRAL_BG,
+            text_color=theme.COLOR_NEUTRAL_TEXT,
+        )
+
+    def set_launch_text(self, text):
+        if self._run_button_style == "launching":
+            try:
+                self.run_btn.configure(text=text)
+            except Exception:
+                pass
 
     def set_run_state(self, running, has_selection):
         enabled = running or has_selection

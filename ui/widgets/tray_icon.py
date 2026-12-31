@@ -5,7 +5,7 @@ import threading
 import pystray
 
 from ui import theme
-from ui.widgets.icon import load_icon_image
+from ui.widgets.icon import make_status_icon
 
 WM_LBUTTONUP = 0x0202
 WM_RBUTTONUP = 0x0205
@@ -31,10 +31,11 @@ class _TrayIcon(pystray.Icon):
 class TrayIcon:
     """Иконка в трее: левый клик — открыть окно, правый — показать меню."""
 
-    def __init__(self, tooltip, on_left_click, on_right_click):
+    def __init__(self, tooltip, on_left_click, on_right_click, running=False):
+        self._running = bool(running)
         self._icon = _TrayIcon(
             "ZapretGUI",
-            load_icon_image(theme.TRAY_ICON_SIZE),
+            make_status_icon(self._running, theme.TRAY_ICON_SIZE),
             tooltip,
             menu=pystray.Menu(),
             on_left_click=on_left_click,
@@ -42,6 +43,16 @@ class TrayIcon:
         )
         self._thread = None
         self._started = False
+
+    def set_running(self, running):
+        running = bool(running)
+        if running == self._running:
+            return
+        self._running = running
+        try:
+            self._icon.icon = make_status_icon(running, theme.TRAY_ICON_SIZE)
+        except Exception:
+            pass
 
     def start(self):
         if self._started:

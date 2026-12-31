@@ -6,7 +6,7 @@ import tkinter as tk
 import customtkinter as ctk
 
 from ui import theme
-from ui.widgets.icon import load_icon_image
+from ui.widgets.icon import make_status_icon
 
 
 def _apply_round_corners(window):
@@ -34,10 +34,18 @@ class TrayMenu:
         self._win = None
         self._hide_job = None
         self._icon_image = ctk.CTkImage(
-            light_image=load_icon_image(theme.TRAY_MENU_ICON_SOURCE_SIZE),
-            dark_image=load_icon_image(theme.TRAY_MENU_ICON_SOURCE_SIZE),
+            light_image=make_status_icon(False, theme.TRAY_MENU_ICON_SOURCE_SIZE),
+            dark_image=make_status_icon(False, theme.TRAY_MENU_ICON_SOURCE_SIZE),
             size=theme.TRAY_MENU_ICON_SIZE,
         )
+        self._header_icons = {
+            False: self._icon_image,
+            True: ctk.CTkImage(
+                light_image=make_status_icon(True, theme.TRAY_MENU_ICON_SOURCE_SIZE),
+                dark_image=make_status_icon(True, theme.TRAY_MENU_ICON_SOURCE_SIZE),
+                size=theme.TRAY_MENU_ICON_SIZE,
+            ),
+        }
 
     def visible(self):
         return self._win is not None
@@ -50,7 +58,12 @@ class TrayMenu:
 
     def show(self, x, y):
         self.hide()
-        header_text, toggle_text = self._get_state()
+        state = self._get_state()
+        if len(state) >= 3:
+            header_text, toggle_text, running = state[0], state[1], state[2]
+        else:
+            header_text, toggle_text = state[0], state[1]
+            running = toggle_text == "Остановить"
 
         win = tk.Toplevel(self.root)
         win.overrideredirect(True)
@@ -64,7 +77,7 @@ class TrayMenu:
         header = ctk.CTkLabel(
             container,
             text=header_text,
-            image=self._icon_image,
+            image=self._header_icons[bool(running)],
             compound="left",
             fg_color=theme.COLOR_TRAY_MENU_BG,
             text_color=theme.COLOR_TRAY_MENU_HEADER,

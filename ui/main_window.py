@@ -3,6 +3,7 @@
 import os
 import tempfile
 import threading
+import time
 import tkinter as tk
 from tkinter import messagebox
 
@@ -48,6 +49,10 @@ class MainWindow:
         self.grouped = self.strategies.group_bats(self.bat_files)
         self.selected_name = None
         self._is_running = False
+        self._launching = False
+        self._launch_job = None
+        self._launch_dots = 0
+        self._launch_started = 0.0
         self._closing = False
         self._updating = False
         self._update_available = False
@@ -338,17 +343,23 @@ class MainWindow:
         self._update_run_button_state()
 
     def _update_run_button_state(self):
+        if self._launching:
+            return
         self.strategies_tab.set_run_state(
             self._is_running, bool(self.selected_name)
         )
 
     def _toggle_run(self):
+        if self._launching:
+            return
         if self.runner.is_running():
             self._stop_zapret()
         else:
             self._run_selected()
 
     def _run_selected(self):
+        if self._launching:
+            return
         name = self.selected_name
         if not name:
             messagebox.showwarning("Внимание", "Стратегия не выбрана")
@@ -366,7 +377,57 @@ class MainWindow:
             return
 
         set_last_choice(name)
-        self.root.after(500, self._refresh_running)
+        self._begin_launching()
+
+    # ---------- анимация запуска «Запуск...» ----------
+    def _begin_launching(self):
+        self._launching = True
+        self._launch_started = time.monotonic()
+        self._launch_dots = 1
+        self.strategies_tab.set_launching(self._launch_text())
+        self._schedule_launch_tick()
+
+    def _launch_text(self):
+        return "Запуск" + "." * self._launch_dots
+
+    def _schedule_launch_tick(self):
+        try:
+            self._launch_job = self.root.after(
+                theme.LAUNCH_ANIMATION_MS, self._launch_tick
+            )
+        except Exception:
+            self._launch_job = None
+
+    def _launch_tick(self):
+        self._launch_job = None
+        if not self._launching or self._closing:
+            return
+        if self.runner.is_running():
+            self._finish_launch(True)
+            return
+        elapsed_ms = (time.monotonic() - self._launch_started) * 1000.0
+        if elapsed_ms >= theme.LAUNCH_TIMEOUT_MS:
+            self._finish_launch(False)
+            return
+        self._launch_dots = self._launch_dots % 3 + 1
+        self.strategies_tab.set_launch_text(self._launch_text())
+        self._schedule_launch_tick()
+
+    def _finish_launch(self, running):
+        self._launching = False
+        if self._launch_job is not None:
+            try:
+                self.root.after_cancel(self._launch_job)
+            except Exception:
+                pass
+            self._launch_job = None
+        self._is_running = bool(running)
+        self._refresh_running()
+        if not running:
+            messagebox.showwarning(
+                "Внимание",
+                "Не удалось запустить стратегию: winws2.exe не появился",
+            )
 
     def _open_zapret_folder(self):
         try:
@@ -397,6 +458,8 @@ class MainWindow:
     def _update_running_ui(self, running):
         self._is_running = running
         self._update_run_button_state()
+        if self.tray is not None:
+            self.tray.set_running(running)
 
     # ---------- проверка стратегий ----------
     def _save_service_states(self, values):
@@ -433,6 +496,7 @@ class MainWindow:
                 cancel_event=event,
                 services=services,
                 on_log=self._on_strategy_log,
+                on_progress=self._on_strategy_progress,
             )
         except Exception as e:
             error = str(e)
@@ -468,6 +532,23 @@ class MainWindow:
     # ---------- логи ----------
     def _on_strategy_log(self, text):
         self._in_ui(self.logs_tab.append, text)
+
+    def _on_strategy_progress(self, strategy, target, result, done, total):
+        self._in_ui(
+            self._update_check_progress, strategy, target, result, done, total
+        )
+
+    def _update_check_progress(self, strategy, target, result, done, total):
+        if not self._checking:
+            return
+        if target:
+            detail = f"{target} — {result} ({done}/{total})"
+        elif result:
+            detail = f"{result}"
+        else:
+            detail = "запуск стратегии..."
+        text = f"Проверка: {strategy}\n{detail}"
+        self.search_tab.show_progress(text)
 
     def _poll_winws_log(self):
         self._read_winws_log()
@@ -613,6 +694,7 @@ class MainWindow:
                 theme.TRAY_TOOLTIP,
                 self._tray_open,
                 self._tray_menu_request,
+                running=self._is_running,
             )
             tray.start()
             self.tray = tray
@@ -664,7 +746,7 @@ class MainWindow:
         else:
             header = "Не выбрано"
         toggle = "Остановить" if running else "Запустить"
-        return header, toggle
+        return header, toggle, running
 
     def _tray_menu_open(self):
         self._show_window()
@@ -686,6 +768,13 @@ class MainWindow:
         if self._closing:
             return
         self._closing = True
+        self._launching = False
+        if self._launch_job is not None:
+            try:
+                self.root.after_cancel(self._launch_job)
+            except Exception:
+                pass
+            self._launch_job = None
         if self._check_cancel is not None:
             self._check_cancel.set()
         self._hide_info()

@@ -248,10 +248,17 @@ class StrategyChecker:
             time.sleep(0.1)
         return False
 
-    def run(self, cancel_event=None, services=None, on_log=None):
+    def run(self, cancel_event=None, services=None, on_log=None, on_progress=None):
         """Проверяет стратегии; останавливается на первой, где прошли выбранные сервисы."""
         self.on_log = on_log
         self.log_text = ""
+
+        def report_progress(strategy, target, result, done, total):
+            if on_progress is not None:
+                try:
+                    on_progress(strategy, target, result, done, total)
+                except Exception:
+                    pass
         selected = [s for s in (services or SERVICES) if s in SERVICES]
         if not selected:
             selected = list(SERVICES)
@@ -268,6 +275,10 @@ class StrategyChecker:
         if not targets:
             targets = all_targets
         total = len(bats)
+        total_checks = sum(
+            (len(URL_TESTS) if t["url"] else 0) + (1 if t["ping"] else 0)
+            for t in targets
+        )
         if total == 0:
             raise RuntimeError("Стратегии general*.bat не найдены")
         started_at = time.strftime("%d.%m.%Y %H:%M:%S")
@@ -284,10 +295,12 @@ class StrategyChecker:
                         cancelled = True
                         break
                     self._emit(f"Выполняется проверка [{idx}/{total}]: {name}...")
+                    report_progress(name, "", "", 0, total_checks)
                     if not self._launch_and_wait(name, cancel_event):
                         if cancel_event is not None and cancel_event.is_set():
                             cancelled = True
                             break
+                        report_progress(name, "", "не запустилась", 0, total_checks)
                         block = [
                             f"--- [{idx}/{total}] {name} ---",
                             "  > Стратегия не запустилась (winws2.exe не появился)",
@@ -321,6 +334,7 @@ class StrategyChecker:
                         i: {"tokens": [], "ping": "n/a"}
                         for i in range(len(targets))
                     }
+                    done_checks = 0
                     for fut in as_completed(futures):
                         ti, key = futures[fut]
                         try:
@@ -331,6 +345,11 @@ class StrategyChecker:
                             per_target[ti]["ping"] = value
                         else:
                             per_target[ti]["tokens"].append((key, value))
+                        done_checks += 1
+                        report_progress(
+                            name, targets[ti]["name"], value,
+                            done_checks, total_checks,
+                        )
 
                     lines = [f"--- [{idx}/{total}] {name} ---"]
                     ok_count = 0

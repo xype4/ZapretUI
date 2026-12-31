@@ -73,14 +73,21 @@ class SearchTab:
         self.check_result = ctk.CTkLabel(
             self.container, text="", text_color=theme.COLOR_SUCCESS
         )
+        self.progress_label = ctk.CTkLabel(
+            self.container,
+            text="",
+            text_color=theme.COLOR_TEXT_MUTED,
+            justify="left",
+            wraplength=theme.PAGE_CONTENT_WIDTH,
+        )
         self.apply_strategy_btn = ctk.CTkButton(
             self.container,
             text="Применить стратегию",
             command=self._apply_clicked,
             width=theme.APPLY_BUTTON_WIDTH,
             height=theme.SEARCH_BUTTON_HEIGHT,
-            fg_color=theme.COLOR_SUCCESS,
-            hover_color=theme.COLOR_SUCCESS_HOVER,
+            fg_color=theme.COLOR_GREEN_BUTTON,
+            hover_color=theme.COLOR_GREEN_BUTTON_HOVER,
             text_color=theme.COLOR_WHITE,
         )
 
@@ -105,10 +112,22 @@ class SearchTab:
 
     # ---------- состояние проверки ----------
     def _hide_check_widgets(self):
+        for widget in (
+            self.check_result,
+            self.apply_strategy_btn,
+            self.progress_label,
+        ):
+            if widget.winfo_ismapped():
+                widget.pack_forget()
+
+    def show_progress(self, text):
         if self.check_result.winfo_ismapped():
             self.check_result.pack_forget()
         if self.apply_strategy_btn.winfo_ismapped():
             self.apply_strategy_btn.pack_forget()
+        self.progress_label.configure(text=text)
+        if not self.progress_label.winfo_ismapped():
+            self.progress_label.pack(anchor="w", pady=theme.CHECK_RESULT_PAD)
 
     def _show_check_message(self, text, color=theme.COLOR_DANGER):
         self._hide_check_widgets()
@@ -127,6 +146,7 @@ class SearchTab:
     def begin_check(self):
         self._found_strategy = None
         self._hide_check_widgets()
+        self.show_progress("Проверка запускается...")
         for sw in self.service_switches.values():
             sw.configure(state="disabled")
         self.check_btn.configure(

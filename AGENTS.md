@@ -10,22 +10,35 @@ GUI-оболочка (Python 3.13 + CustomTkinter) для Zapret `Flowseal/zapre
 ## Запуск
 
 - cwd: `C:\Users\user\Desktop\Zapret`; команда: `.venv\Scripts\python.exe app.py`.
-- Зависимости venv: `customtkinter 6.0.0`, `requests 2.34.2` (+certifi, charset_normalizer,
-  idna, urllib3, darkdetect, packaging). `requirements.txt`, README, тестов нет.
-  Pillow в venv установлен, но кодом приложения не используется.
+- Зависимости venv: `customtkinter 6.0.0`, `requests 2.34.2`, `pystray 0.19.5`,
+  `Pillow 13.0.0`, `six 1.17.0` (+certifi, charset_normalizer, idna, urllib3, darkdetect,
+  packaging). `requirements.txt`, README, тестов нет.
 
 ## Структура
 
-- `app.py` — точка входа: `main()` настраивает CTk (dark/blue), окно 600×400 «Zapret GUI»,
-  создаёт `MainWindow(app, get_zapret_dir())`.
+- `app.py` — точка входа: `main()` проверяет одноэкземплярность (`core/single_instance.py`:
+  первый экземпляр слушает `127.0.0.1:47821`, повторный запуск шлёт ему `show`, показывает окно
+  первого экземпляра и сразу выходит), настраивает CTk (dark/blue), окно 600×400 «Zapret GUI»,
+  ставит иконку окна/панели задач (`assets/icon.ico`, `iconbitmap`) и AppUserModelID
+  `ZapretGUI`, создаёт `MainWindow(app, get_zapret_dir())` и запускает иконку в трее
+  `window.start_tray()`. При запуске с аргументом `--launch-hidden <exe> <args...>` работает как
+  скрытый лаунчер `core/launch_hidden.py` (используется frozen-exe при запуске `winws2.exe`;
+  проверка одноэкземплярности в этом режиме не выполняется).
+- `assets/icon.png`, `assets/icon.ico` — тестовая иконка приложения (синий скруглённый квадрат
+  с белой «Z» и зелёной точкой); используется в заголовке окна/панели задач, в трее и в шапке
+  меню трея (в самом окне рядом с заголовком иконки нет).
+- `ui/icon.py` — `load_icon_image(size)` (PIL-загрузка `assets/icon.png` с fallback-генерацией).
 - `core/` — внутренняя логика (без Tkinter):
   - `core/config.py` — пути в `%APPDATA%\ZapretGUI` (`zapret\`, `data\settings.json`),
     `get_zapret_dir`, `get_last_choice`, `set_last_choice`, `load/save_settings`.
   - `core/strategies.py` — `StrategyRepository(zapret_dir)`: `find_bats()` (только `general*.bat`),
     `group_bats(bats)` (General / General Fake / General Simple), `categorize`, `path`, `exists`.
+  - `core/single_instance.py` — `SingleInstance`: локальный сокет `127.0.0.1:47821`; `acquire()`
+    возвращает False, если приложение уже запущено (и шлёт `show` первому экземпляру); `start()`
+    слушает сокет, `close()` освобождает порт.
   - `core/runner.py` — `ZapretRunner(zapret_dir, strategies)`: `launch(name)` — делает временную
     копию bat (`_zapret_hidden_*.bat`), заменяя `start "..." /min "%BIN%winws2.exe"` на вызов
-    `core/launch_hidden.py`, и запускает её через `cmd.exe /c` с `CREATE_NO_WINDOW` (копия
+    `core/launch_hidden.py` (в frozen-exe — `"<exe>" --launch-hidden ...`), и запускает её через `cmd.exe /c` с `CREATE_NO_WINDOW` (копия
     удаляется после завершения cmd); `core/launch_hidden.py` поднимает `winws2.exe` скрыто через
     `ShellExecuteW("runas", ..., SW_HIDE)` — консоль не появляется, bat при этом полностью
     отрабатывает (service.bat и т.д.); `stop()` — завершение `winws2.exe` (`TerminateProcess`,
@@ -52,9 +65,19 @@ GUI-оболочка (Python 3.13 + CustomTkinter) для Zapret `Flowseal/zapre
     показывает тёмное информационное окно с пояснением, чем различаются General / General Fake /
     General Simple (`INFO_TITLE`, `INFO_TEXT`). Отдельных текстовых меток/статусов в окне нет — только верхний
     заголовок «Выберите стратегию:» и надписи на кнопках; ошибки/предупреждения показываются через
-    `messagebox`. При закрытии окна (`WM_DELETE_WINDOW`) вызывается `runner.stop()` —
-    автоостановка Zapret. Опрос `runner.status()` раз в секунду в главном потоке;
-    проверка/скачивание обновлений — в daemon-потоке, UI обновляется через `root.after(0, ...)`.
+    `messagebox`. Закрытие окна (`WM_DELETE_WINDOW`) не завершает приложение и не останавливает
+    стратегию — окно скрывается в трей (`_hide_to_tray`); окно возвращается через «Открыть окно»
+    в меню трея. Финальное закрытие — только пункт «Закрыть» в трее (`_final_close`): принудительно
+    останавливает `winws2.exe` (`runner.stop()`), останавливает трей и закрывает приложение.
+    Опрос `runner.status()` раз в секунду в главном потоке; проверка/скачивание обновлений — в
+    daemon-потоке, UI обновляется через `root.after(0, ...)`.
+  - `ui/tray.py` — `TrayIcon` (pystray + Pillow): иконка «ZapretGUI» в системном трее (в скрытых
+    значках); `_TrayIcon` переопределяет `_on_notify`: левый клик — открыть окно, правый — показать
+    кастомное меню. Колбэки из потока pystray пробрасываются в Tk через `_in_ui` (`root.after`).
+  - `ui/tray_menu.py` — `TrayMenu`: тёмное всплывающее меню трея (как в макете): скруглённые углы
+    (DWM), иконка + заголовок состояния («Выбрано: <имя>» / «Запущено: <имя>» / «Не выбрано»),
+    разделитель и пункты «Открыть окно», «Запустить»/«Остановить» (текст зависит от состояния),
+    «Закрыть»; закрывается по выбору, Escape, клику вне меню.
   - `ui/dropdown.py` — `NestedDropdown`: два `tk.Toplevel` без рамки (`overrideredirect`,
     `-topmost`, фон `#1e1e1e`, hover `#2d5a88`, Segoe UI 12/11), меню 260 px / подменю 300 px;
     `CTkScrollableFrame` только если не влезает; закрытие по выбору, повторному клику,
@@ -89,9 +112,9 @@ GUI-оболочка (Python 3.13 + CustomTkinter) для Zapret `Flowseal/zapre
 5. Стиль: интерфейс и комментарии на русском; меню тёмное кастомное («как в Unreal»),
    `tk.Menu` не использовать. Цвета/шрифты — стандартные тёмная тема CTk + blue; иконок нет.
 
-## Чего пока нет (обсуждалось в чате, не реализовано)
+## Сборка exe (PyInstaller)
 
-- UAC-повышение самого GUI, лог вывода, кнопки установки службы/диагностики.
-- Сборка PyInstaller (`--windowed --onefile`); архитектура под неё уже такая: всё в
-  `%APPDATA%\ZapretGUI\` (`zapret\` + `data\`).
-- `requirements.txt`, README.
+- В venv установлен `pyinstaller 6.22.3`. Команда (из `C:\Users\user\Desktop\Zapret`):
+  `.venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onefile --windowed --name ZapretGUI --icon assets\icon.ico --add-data "<abs>\assets;assets" --collect-all customtkinter --collect-all pystray --hidden-import pystray._win32 --distpath <куда> --workpath <temp> --specpath <temp> app.py`
+  (`--add-data` нужен абсолютный путь; результат — `ZapretGUI.exe`).
+- В одном файле упакованы `assets/`, `core/`, `ui/`, customtkinter, pystray, Pillow, requests.

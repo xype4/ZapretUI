@@ -201,7 +201,10 @@ class ZapretRunner:
         try:
             with open(path, "r", encoding="utf-8", errors="ignore", newline="") as f:
                 content = f.read()
-            prefix = f'"{sys.executable}" "{_HIDDEN_LAUNCHER}" '
+            if getattr(sys, "frozen", False):
+                prefix = f'"{sys.executable}" --launch-hidden '
+            else:
+                prefix = f'"{sys.executable}" "{_HIDDEN_LAUNCHER}" '
             patched, count = _START_MIN_RE.subn(lambda m: m.group(1) + prefix, content)
             if not count:
                 return None

@@ -10,6 +10,8 @@ from core.runner import ZapretRunner
 from core.strategies import StrategyRepository
 from core.updater import Updater
 from ui.dropdown import NestedDropdown
+from ui.tray import TrayIcon
+from ui.tray_menu import TrayMenu
 
 INFO_TITLE = "Типы стратегий"
 INFO_TEXT = (
@@ -42,8 +44,17 @@ class MainWindow:
         self._update_local = None
         self._info_win = None
         self._info_hide_job = None
+        self.tray = None
+        self.single_instance = None
         self._build()
-        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.tray_menu = TrayMenu(
+            self.root,
+            self._tray_menu_open,
+            self._tray_menu_toggle,
+            self._tray_menu_close,
+            self._tray_menu_state,
+        )
+        self.root.protocol("WM_DELETE_WINDOW", self._hide_to_tray)
 
     def _build(self):
         # Контейнер по центру окна (без рамки и фона — только выравнивание)
@@ -225,9 +236,95 @@ class MainWindow:
         except Exception:
             pass
 
-    def _on_close(self):
+    def start_tray(self):
+        if self.tray is not None:
+            return
+        try:
+            tray = TrayIcon(
+                "Zapret GUI",
+                self._tray_open,
+                self._tray_menu_request,
+            )
+            tray.start()
+            self.tray = tray
+        except Exception:
+            self.tray = None
+
+    def _hide_to_tray(self):
+        if self.tray is None:
+            self._final_close()
+            return
+        self._hide_info()
+        self.tray_menu.hide()
+        try:
+            self.root.withdraw()
+        except Exception:
+            pass
+
+    def _show_window(self):
+        self.tray_menu.hide()
+        try:
+            self.root.deiconify()
+            self.root.lift()
+            self.root.focus_force()
+        except Exception:
+            pass
+
+    def _tray_open(self):
+        self._in_ui(self._show_window)
+
+    def show_from_instance(self):
+        self._in_ui(self._show_window)
+
+    def _tray_menu_request(self):
+        self._in_ui(self._show_tray_menu)
+
+    def _show_tray_menu(self):
+        if self._closing:
+            return
+        self._refresh_running()
+        x, y = self.root.winfo_pointerxy()
+        self.tray_menu.toggle(x, y)
+
+    def _tray_menu_state(self):
+        running, name = self.runner.status()
+        if running:
+            header = f"Запущено: {name}" if name else "Запущено"
+        elif self.selected_name:
+            header = f"Выбрано: {self.selected_name}"
+        else:
+            header = "Не выбрано"
+        toggle = "Остановить" if running else "Запустить"
+        return header, toggle
+
+    def _tray_menu_open(self):
+        self._show_window()
+
+    def _tray_menu_toggle(self):
+        self._toggle_from_tray()
+
+    def _tray_menu_close(self):
+        self._final_close()
+
+    def _toggle_from_tray(self):
+        if self._closing:
+            return
+        if not self.runner.is_running() and not self.selected_name:
+            self._show_window()
+        self._toggle_run()
+
+    def _final_close(self):
+        if self._closing:
+            return
         self._closing = True
         self._hide_info()
+        self.tray_menu.hide()
+        if self.single_instance is not None:
+            self.single_instance.close()
+            self.single_instance = None
+        if self.tray is not None:
+            self.tray.stop()
+            self.tray = None
         try:
             if self.runner.is_running() or self.runner.last_started is not None:
                 self.runner.stop()

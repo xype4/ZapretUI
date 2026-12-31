@@ -70,6 +70,13 @@ class MainWindow:
         )
         self.btn.pack(pady=20)
 
+        self.folder_btn = ctk.CTkButton(
+            self.root,
+            text="Открыть папку Zapret",
+            command=self._open_zapret_folder,
+        )
+        self.folder_btn.pack(pady=(0, 10))
+
         self.update_btn = ctk.CTkButton(
             self.root, text="Обновить", command=self._check_update
         )
@@ -116,6 +123,16 @@ class MainWindow:
         except Exception as e:
             messagebox.showerror("Ошибка", str(e))
             self.status.configure(text="Ошибка запуска")
+
+    def _open_zapret_folder(self):
+        try:
+            os.makedirs(self.zapret_dir, exist_ok=True)
+            os.startfile(self.zapret_dir)
+        except Exception as e:
+            messagebox.showerror("Ошибка", str(e))
+            self._set_status(
+                "Не удалось открыть папку Zapret", color="#e74c3c"
+            )
 
     def _check_update(self):
         def worker():

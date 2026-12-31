@@ -17,7 +17,7 @@ GUI-оболочка (Python 3.13 + CustomTkinter) для Zapret `Flowseal/zapre
 - `ui.py` — `MainWindow(root, zapret_dir)`:
   - `_find_bats()` — только файлы `general*.bat` (lower startswith/endswith);
   - `categorize()` — `simple fake` → General Simple (3), `fake` → General Fake (5), иначе General (16);
-  - виджеты: метка, кнопка «Выбрать стратегию ▾» → `NestedDropdown`, метка выбранного, «Запустить», «Обновить» (создаётся, но пакуется только при наличии обновления), метка статуса;
+  - виджеты: метка, кнопка «Выбрать стратегию ▾» → `NestedDropdown`, метка выбранного, «Запустить», «Открыть папку Zapret» (`_open_zapret_folder`: `os.startfile(zapret_dir)`), «Обновить» (создаётся, но пакуется только при наличии обновления), метка статуса;
   - `_select(name)`; `_run_selected()` — `subprocess.Popen(["cmd.exe","/c",path], cwd=zapret_dir, creationflags=CREATE_NO_WINDOW)`, затем `set_last_choice(name)`;
   - `_check_update()` — поток: проверка → «Загрузка... N%» → пересканирование bats + `dropdown.groups = grouped`; `_auto_check_update()` — при старте, только показывает/прячет кнопку;
   - `_show/_hide_update_btn` и `_set_status(text, color)` — через `root.after(0, ...)`; красный `#e74c3c`, зелёный `#2ecc71`.

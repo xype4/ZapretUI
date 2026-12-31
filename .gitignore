@@ -12,6 +12,9 @@ build/
 dist/
 *.spec
 
+# Tests
+.pytest_cache/
+
 # IDE / OS
 .idea/
 .vscode/

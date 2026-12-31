@@ -5,6 +5,7 @@ import tkinter as tk
 import customtkinter as ctk
 
 from ui import theme
+from ui.widgets.stateful_button import StatefulButton
 
 INFO_TITLE = "Типы стратегий"
 INFO_TEXT = (
@@ -14,6 +15,12 @@ INFO_TEXT = (
     "Вариант, если базовые General не срабатывают.\n\n"
     "General Simple — упрощённые стратегии с минимальным набором параметров "
     "(простой fake). Лёгкий запасной вариант."
+)
+
+_NEUTRAL = dict(
+    fg_color=theme.COLOR_NEUTRAL_BG,
+    hover_color=theme.COLOR_NEUTRAL_BG,
+    text_color=theme.COLOR_NEUTRAL_TEXT,
 )
 
 
@@ -33,11 +40,7 @@ class StrategiesTab:
         self._on_tgws_update = on_tgws_update
         self._on_open_telegram = on_open_telegram
         self._on_run_toggles_change = on_run_toggles_change
-        self._run_button_style = None
-        self._zapret_update_style = None
-        self._tgws_update_style = None
         self._switch_state_key = None
-        self._menu_style = None
         run_toggles = run_toggles or {}
 
         self.container = ctk.CTkFrame(
@@ -80,10 +83,11 @@ class StrategiesTab:
             state="disabled",
         )
         self.update_btn.grid(row=0, column=0, sticky="w")
+        self._update_ctrl = StatefulButton(self.update_btn)
 
         self.tgws_update_btn = ctk.CTkButton(
             self.columns,
-            text="Скачать TgWsProxy",
+            text="Обновить TgWsProxy",
             command=self._tgws_update_clicked,
             width=theme.COLUMN_BUTTON_WIDTH,
             height=theme.UPDATE_BUTTON_HEIGHT,
@@ -92,8 +96,9 @@ class StrategiesTab:
             text_color=theme.COLOR_WHITE,
         )
         self.tgws_update_btn.grid(row=0, column=2, sticky="w")
+        self._tgws_update_ctrl = StatefulButton(self.tgws_update_btn)
 
-        # ----- строка 1: выбор стратегии Zapret -----
+        # ----- строка 1: выбор стратегии Zapret / открыть Telegram -----
         self.strategy_row = ctk.CTkFrame(
             self.columns, fg_color=theme.COLOR_TRANSPARENT
         )
@@ -110,6 +115,7 @@ class StrategiesTab:
         self._menu_hover = self.menu_btn.cget("hover_color")
         self._menu_text = self.menu_btn.cget("text_color")
         self.menu_btn.pack(side="left")
+        self._menu_ctrl = StatefulButton(self.menu_btn)
 
         self.open_tg_btn = ctk.CTkButton(
             self.columns,
@@ -123,11 +129,13 @@ class StrategiesTab:
         self.open_tg_btn.grid(
             row=1, column=2, sticky="w", pady=theme.COLUMN_ROW_PAD
         )
-        self._open_tg_style = "normal"
+        self._open_tg_ctrl = StatefulButton(self.open_tg_btn)
         self.set_open_tg_enabled(False)
 
         # ----- строка 2: переключатели -----
-        self.zapret_var = tk.BooleanVar(value=bool(run_toggles.get("zapret", True)))
+        self.zapret_var = tk.BooleanVar(
+            value=bool(run_toggles.get("zapret", True))
+        )
         self.zapret_switch = ctk.CTkSwitch(
             self.columns,
             text="Запускать Zapret",
@@ -140,7 +148,9 @@ class StrategiesTab:
             row=2, column=0, sticky="w", pady=theme.COLUMN_ROW_PAD
         )
 
-        self.tgws_var = tk.BooleanVar(value=bool(run_toggles.get("tgws", True)))
+        self.tgws_var = tk.BooleanVar(
+            value=bool(run_toggles.get("tgws", True))
+        )
         self.tgws_switch = ctk.CTkSwitch(
             self.columns,
             text="Запускать TgWsProxy",
@@ -179,10 +189,7 @@ class StrategiesTab:
             state="disabled",
         )
         self.run_btn.pack(anchor="center", pady=theme.MAIN_RUN_BOTTOM_PAD)
-        self._run_btn_fg = theme.COLOR_GREEN_BUTTON
-        self._run_btn_hover = theme.COLOR_GREEN_BUTTON_HOVER
-        self._run_btn_text = theme.COLOR_WHITE
-        self._run_button_style = "disabled"
+        self._run_ctrl = StatefulButton(self.run_btn)
 
     # ---------- колбэки ----------
     def _tgws_update_clicked(self):
@@ -192,26 +199,6 @@ class StrategiesTab:
     def _open_tg_clicked(self):
         if self._on_open_telegram is not None:
             self._on_open_telegram()
-
-    def set_open_tg_enabled(self, enabled):
-        style = "normal" if enabled else "disabled"
-        if self._open_tg_style == style:
-            return
-        self._open_tg_style = style
-        if enabled:
-            self.open_tg_btn.configure(
-                state="normal",
-                fg_color=self._open_tg_fg,
-                hover_color=self._open_tg_hover,
-                text_color=self._open_tg_text,
-            )
-        else:
-            self.open_tg_btn.configure(
-                state="disabled",
-                fg_color=theme.COLOR_NEUTRAL_BG,
-                hover_color=theme.COLOR_NEUTRAL_BG,
-                text_color=theme.COLOR_NEUTRAL_TEXT,
-            )
 
     def _toggle_changed(self):
         if self._on_run_toggles_change is not None:
@@ -239,7 +226,9 @@ class StrategiesTab:
         self.zapret_switch.configure(
             state="normal" if zapret_available else "disabled"
         )
-        self.zapret_var.set(bool(zapret_checked) if zapret_available else False)
+        self.zapret_var.set(
+            bool(zapret_checked) if zapret_available else False
+        )
         self.tgws_switch.configure(
             state="normal" if tgws_available else "disabled"
         )
@@ -247,23 +236,18 @@ class StrategiesTab:
 
     # ---------- выбранная стратегия ----------
     def set_strategy_enabled(self, enabled):
-        style = "normal" if enabled else "disabled"
-        if self._menu_style == style:
-            return
-        self._menu_style = style
         if enabled:
-            self.menu_btn.configure(
-                state="normal",
+            self._menu_ctrl.apply(
+                "normal", self.menu_btn.cget("text"),
+                enabled=True,
                 fg_color=self._menu_fg,
                 hover_color=self._menu_hover,
                 text_color=self._menu_text,
             )
         else:
-            self.menu_btn.configure(
-                state="disabled",
-                fg_color=theme.COLOR_NEUTRAL_BG,
-                hover_color=theme.COLOR_NEUTRAL_BG,
-                text_color=theme.COLOR_NEUTRAL_TEXT,
+            self._menu_ctrl.apply(
+                "disabled", self.menu_btn.cget("text"),
+                enabled=False, **_NEUTRAL,
             )
 
     @staticmethod
@@ -283,57 +267,31 @@ class StrategiesTab:
 
     def set_selected(self, name):
         self.menu_btn.configure(text=f"{self.display_name(name)} ▾")
+        self._menu_ctrl.invalidate()
 
     # ---------- единая кнопка запуска ----------
     def set_run_state(self, running, can_start, busy_text=None):
         if busy_text:
-            style = ("busy", busy_text)
-            if self._run_button_style != style:
-                self._run_button_style = style
-                self.run_btn.configure(
-                    state="disabled",
-                    text=busy_text,
-                    fg_color=theme.COLOR_NEUTRAL_BG,
-                    hover_color=theme.COLOR_NEUTRAL_BG,
-                    text_color=theme.COLOR_NEUTRAL_TEXT,
-                )
-            return
-
-        if running:
-            style = "running"
-            if self._run_button_style != style:
-                self._run_button_style = style
-                self.run_btn.configure(
-                    state="normal",
-                    text="Остановить",
-                    fg_color=theme.COLOR_DANGER,
-                    hover_color=theme.COLOR_DANGER_HOVER,
-                    text_color=theme.COLOR_WHITE,
-                )
-            return
-
-        if can_start:
-            style = "idle"
-            if self._run_button_style != style:
-                self._run_button_style = style
-                self.run_btn.configure(
-                    state="normal",
-                    text="Запустить",
-                    fg_color=self._run_btn_fg,
-                    hover_color=self._run_btn_hover,
-                    text_color=self._run_btn_text,
-                )
-            return
-
-        style = "disabled"
-        if self._run_button_style != style:
-            self._run_button_style = style
-            self.run_btn.configure(
-                state="disabled",
-                text="Запустить",
-                fg_color=theme.COLOR_NEUTRAL_BG,
-                hover_color=theme.COLOR_NEUTRAL_BG,
-                text_color=theme.COLOR_NEUTRAL_TEXT,
+            self._run_ctrl.apply(
+                "busy", busy_text, enabled=False, **_NEUTRAL
+            )
+        elif running:
+            self._run_ctrl.apply(
+                "running", "Остановить", enabled=True,
+                fg_color=theme.COLOR_DANGER,
+                hover_color=theme.COLOR_DANGER_HOVER,
+                text_color=theme.COLOR_WHITE,
+            )
+        elif can_start:
+            self._run_ctrl.apply(
+                "idle", "Запустить", enabled=True,
+                fg_color=theme.COLOR_GREEN_BUTTON,
+                hover_color=theme.COLOR_GREEN_BUTTON_HOVER,
+                text_color=theme.COLOR_WHITE,
+            )
+        else:
+            self._run_ctrl.apply(
+                "disabled", "Запустить", enabled=False, **_NEUTRAL
             )
 
     # ---------- кнопка обновления Zapret ----------
@@ -342,64 +300,51 @@ class StrategiesTab:
         return "Обновить Zapret"
 
     def _style_zapret_update(self, style, text):
-        if self._zapret_update_style == (style, text):
-            return
-        self._zapret_update_style = (style, text)
         if style == "ok":
-            self.update_btn.configure(
-                state="disabled",
-                text=text,
+            self._update_ctrl.apply(
+                "ok", text, enabled=False,
                 fg_color=theme.COLOR_GREEN_BUTTON,
                 hover_color=theme.COLOR_GREEN_BUTTON,
                 text_color=theme.COLOR_WHITE,
             )
         else:
-            self.update_btn.configure(
-                state="normal",
-                text=text,
+            self._update_ctrl.apply(
+                "update", text, enabled=True,
                 fg_color=theme.COLOR_DANGER,
                 hover_color=theme.COLOR_DANGER_HOVER,
                 text_color=theme.COLOR_WHITE,
             )
 
-    def show_update_button(self, latest, local):
-        self._style_zapret_update(
-            "update", self.update_label(latest, local)
-        )
+    def show_update_button(self, latest=None, local=None):
+        self._style_zapret_update("update", "Обновить Zapret")
 
     def hide_update_button(self):
         self._style_zapret_update("ok", "Zapret актуален")
 
     def set_update_text(self, text):
-        if self._zapret_update_style and self._zapret_update_style[0] == "update":
-            self._style_zapret_update("update", text)
+        self._style_zapret_update("update", text)
 
-    def restore_update_button(self, label):
-        self._style_zapret_update("update", label)
+    def restore_update_button(self, label=None):
+        self._style_zapret_update("update", "Обновить Zapret")
 
-    # ---------- кнопка скачивания/обновления TgWsProxy ----------
+    # ---------- кнопка обновления TgWsProxy ----------
     def _style_tgws_update(self, style, text):
-        if self._tgws_update_style == (style, text):
-            return
-        self._tgws_update_style = (style, text)
         if style == "ok":
-            self.tgws_update_btn.configure(
-                state="disabled",
-                text=text,
+            self._tgws_update_ctrl.apply(
+                "ok", text, enabled=False,
                 fg_color=theme.COLOR_GREEN_BUTTON,
                 hover_color=theme.COLOR_GREEN_BUTTON,
                 text_color=theme.COLOR_WHITE,
             )
         else:
-            self.tgws_update_btn.configure(
-                state="normal",
-                text=text,
+            self._tgws_update_ctrl.apply(
+                "update", text, enabled=True,
                 fg_color=theme.COLOR_DANGER,
                 hover_color=theme.COLOR_DANGER_HOVER,
                 text_color=theme.COLOR_WHITE,
             )
 
-    def show_tgws_update_button(self, text):
+    def show_tgws_update_button(self, text="Обновить TgWsProxy"):
         self._style_tgws_update("update", text)
 
     def set_tgws_update_text(self, text):
@@ -407,3 +352,16 @@ class StrategiesTab:
 
     def hide_tgws_update_button(self):
         self._style_tgws_update("ok", "TgWsProxy актуален")
+
+    def set_open_tg_enabled(self, enabled):
+        if enabled:
+            self._open_tg_ctrl.apply(
+                "normal", "Открыть в Telegram", enabled=True,
+                fg_color=self._open_tg_fg,
+                hover_color=self._open_tg_hover,
+                text_color=self._open_tg_text,
+            )
+        else:
+            self._open_tg_ctrl.apply(
+                "disabled", "Открыть в Telegram", enabled=False, **_NEUTRAL
+            )

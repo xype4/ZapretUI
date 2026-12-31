@@ -16,8 +16,11 @@ import time
 
 import requests
 
+from core.app_log import get_logger
 from core.config import get_appdata_dir
 from core.runner import find_process_ids
+
+log = get_logger(__name__)
 
 EXE_NAME = "TgWsProxy_windows.exe"
 GITHUB_API_URL = "https://api.github.com/repos/Flowseal/tg-ws-proxy/releases/latest"
@@ -65,7 +68,7 @@ class TgWsProxyManager:
             if value:
                 return value
         except OSError:
-            pass
+            log.debug("Файл версии TgWsProxy не найден: %s", self.version_path)
         return None
 
     @staticmethod
@@ -90,7 +93,7 @@ class TgWsProxyManager:
             if tag:
                 return tag
         except Exception:
-            pass
+            log.debug("Не удалось получить версию TgWsProxy через API", exc_info=True)
         try:
             r = requests.get(
                 RELEASES_LATEST_URL, timeout=15, headers=headers,
@@ -101,7 +104,7 @@ class TgWsProxyManager:
             if m:
                 return m.group(1)
         except Exception:
-            pass
+            log.debug("Не удалось получить версию TgWsProxy по редиректу", exc_info=True)
         return None
 
     def check_update(self):
@@ -279,7 +282,7 @@ class TgWsProxyManager:
                 timeout=10,
             )
         except Exception:
-            pass
+            log.debug("Не удалось завершить процесс TgWsProxy %s", pid, exc_info=True)
 
     # ---------- данные прокси ----------
     def get_proxy_config(self):
@@ -292,7 +295,7 @@ class TgWsProxyManager:
             if len(secret) == 32:
                 return port, secret
         except Exception:
-            pass
+            log.debug("Не удалось прочитать конфиг TgWsProxy", exc_info=True)
         return None
 
     def get_proxy_url(self):

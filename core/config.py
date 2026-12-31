@@ -1,7 +1,9 @@
 import json
+import logging
 import os
 
 APP_NAME = "ZapretGUI"
+log = logging.getLogger(__name__)
 
 
 def get_appdata_dir():
@@ -30,8 +32,11 @@ def get_settings_path():
 def load_settings():
     path = get_settings_path()
     if os.path.isfile(path):
-        with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            log.exception("Не удалось прочитать settings.json: %s", path)
     return {}
 
 

@@ -4,16 +4,25 @@ import sys
 
 import customtkinter as ctk
 
+from core.app_log import get_logger, setup_logging
 from core.config import get_zapret_dir
 from core.single_instance import SingleInstance
 from ui import theme
 from ui.main_window import MainWindow
 from ui.widgets.icon import ICON_ICO
 
+log = get_logger(__name__)
+
+
+def _report_callback_exception(exc, val, tb):
+    log.error("Ошибка в обработчике интерфейса", exc_info=(exc, val, tb))
+
 
 def main():
+    setup_logging()
     instance = SingleInstance()
     if not instance.acquire():
+        log.info("Повторный запуск: показано окно первого экземпляра")
         return
 
     try:
@@ -30,6 +39,7 @@ def main():
     app.title(theme.WINDOW_TITLE)
     app.geometry(f"{theme.WINDOW_WIDTH}x{theme.WINDOW_HEIGHT}")
     app.configure(fg_color=theme.COLOR_WINDOW_BG)
+    app.report_callback_exception = _report_callback_exception
     if os.path.isfile(ICON_ICO):
         try:
             app.iconbitmap(ICON_ICO)
@@ -43,8 +53,12 @@ def main():
     window.start_tray()
     try:
         app.mainloop()
+    except Exception:
+        log.exception("Необработанная ошибка в главном цикле")
+        raise
     finally:
         instance.close()
+        log.info("Приложение завершено")
 
 
 if __name__ == "__main__":

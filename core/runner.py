@@ -4,12 +4,15 @@ import re
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from ctypes import wintypes
 
 PROCESS_NAME = "winws2.exe"
 TH32CS_SNAPPROCESS = 0x00000002
 PROCESS_TERMINATE = 0x0001
+SEE_MASK_NOCLOSEPROCESS = 0x00000040
+SEE_MASK_FLAG_NO_UI = 0x00000400
 
 # В general*.bat winws2 запускается через `start "zapret: %~n0" /min ...`,
 # что открывает отдельное окно консоли. Во временной копии bat заменяем это
@@ -38,6 +41,26 @@ class _PROCESSENTRY32W(ctypes.Structure):
     ]
 
 
+class _SHELLEXECUTEINFOW(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("fMask", wintypes.ULONG),
+        ("hwnd", wintypes.HWND),
+        ("lpVerb", wintypes.LPCWSTR),
+        ("lpFile", wintypes.LPCWSTR),
+        ("lpParameters", wintypes.LPCWSTR),
+        ("lpDirectory", wintypes.LPCWSTR),
+        ("nShow", ctypes.c_int),
+        ("hInstApp", wintypes.HINSTANCE),
+        ("lpIDList", ctypes.c_void_p),
+        ("lpClass", wintypes.LPCWSTR),
+        ("hkeyClass", wintypes.HKEY),
+        ("dwHotKey", wintypes.DWORD),
+        ("hIconOrMonitor", wintypes.HANDLE),
+        ("hProcess", wintypes.HANDLE),
+    ]
+
+
 def _get_kernel32():
     global _kernel32
     if _kernel32 is not None:
@@ -57,6 +80,12 @@ def _get_kernel32():
     k32.OpenProcess.restype = wintypes.HANDLE
     k32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
     k32.TerminateProcess.restype = wintypes.BOOL
+    k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    k32.WaitForSingleObject.restype = wintypes.DWORD
+    k32.GetExitCodeProcess.argtypes = [
+        wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD),
+    ]
+    k32.GetExitCodeProcess.restype = wintypes.BOOL
     k32.CloseHandle.argtypes = [wintypes.HANDLE]
     k32.CloseHandle.restype = wintypes.BOOL
     _kernel32 = k32
@@ -68,11 +97,8 @@ def _get_shell32():
     if _shell32 is not None:
         return _shell32
     shell32 = ctypes.windll.shell32
-    shell32.ShellExecuteW.argtypes = [
-        wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR,
-        wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_int,
-    ]
-    shell32.ShellExecuteW.restype = ctypes.c_void_p
+    shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(_SHELLEXECUTEINFOW)]
+    shell32.ShellExecuteExW.restype = wintypes.BOOL
     _shell32 = shell32
     return shell32
 
@@ -119,6 +145,7 @@ class ZapretRunner:
         self.strategies = strategies
         self.last_started = None
         self._was_running = False
+        self._launched_at = None
 
     def running_pids(self):
         try:
@@ -161,6 +188,7 @@ class ZapretRunner:
             raise
         self.last_started = name
         self._was_running = False
+        self._launched_at = time.monotonic()
         if hidden_bat:
             self._cleanup_hidden_bat(hidden_bat, proc)
 
@@ -213,31 +241,56 @@ class ZapretRunner:
         except OSError:
             pass
 
-    def stop(self):
+    def stop(self, timeout=5.0):
         """Завершает winws2.exe. Возвращает True, если процесс был запущен.
 
         winws2.exe имеет манифест requireAdministrator, поэтому из обычного
         процесса его можно закрыть только с повышением прав: сначала пробуем
-        TerminateProcess напрямую, а при отказе доступа используем taskkill
-        через ShellExecuteW("runas").
+        TerminateProcess напрямую, а при отказе доступа запускаем elevated
+        taskkill. Результат проверяется по списку процессов.
         """
         pids = self.running_pids()
+        # Процесс мог ещё не успеть стартовать (батник делает service.bat-шаги)
+        if not pids and self._launched_at is not None:
+            wait_until = min(self._launched_at + 4.0, time.monotonic() + timeout)
+            while time.monotonic() < wait_until and not pids:
+                time.sleep(0.1)
+                pids = self.running_pids()
+        self._launched_at = None
         if not pids:
             self.last_started = None
             self._was_running = False
             return False
 
         remaining = [pid for pid in pids if not terminate_process(pid)]
-        if remaining:
-            self._elevated_taskkill()
+        if remaining and self.running_pids():
+            self._elevated_taskkill(timeout=timeout)
+
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and self.running_pids():
+            time.sleep(0.1)
+        if self.running_pids():
+            raise RuntimeError(f"Не удалось завершить {PROCESS_NAME}")
+
         self.last_started = None
         self._was_running = False
         return True
 
-    def _elevated_taskkill(self):
+    def _elevated_taskkill(self, timeout=5.0):
         shell32 = _get_shell32()
-        result = shell32.ShellExecuteW(
-            None, "runas", "taskkill.exe", f"/F /IM {PROCESS_NAME}", None, 0
-        )
-        if not result or result <= 32:
-            raise OSError(f"Не удалось запустить завершение процесса (код {result})")
+        info = _SHELLEXECUTEINFOW()
+        info.cbSize = ctypes.sizeof(_SHELLEXECUTEINFOW)
+        info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI
+        info.lpVerb = "runas"
+        info.lpFile = "taskkill.exe"
+        info.lpParameters = f"/F /T /IM {PROCESS_NAME}"
+        info.nShow = 0  # SW_HIDE
+        if not shell32.ShellExecuteExW(ctypes.byref(info)):
+            raise OSError("Не удалось запустить taskkill с повышением прав")
+        if not info.hProcess:
+            raise OSError("Не удалось получить процесс taskkill")
+        try:
+            k32 = _get_kernel32()
+            k32.WaitForSingleObject(info.hProcess, int(timeout * 1000))
+        finally:
+            _get_kernel32().CloseHandle(info.hProcess)

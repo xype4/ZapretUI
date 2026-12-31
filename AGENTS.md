@@ -29,8 +29,10 @@ GUI-оболочка (Python 3.13 + CustomTkinter) для Zapret `Flowseal/zapre
     удаляется после завершения cmd); `core/launch_hidden.py` поднимает `winws2.exe` скрыто через
     `ShellExecuteW("runas", ..., SW_HIDE)` — консоль не появляется, bat при этом полностью
     отрабатывает (service.bat и т.д.); `stop()` — завершение `winws2.exe` (`TerminateProcess`,
-    а при отказе доступа — `taskkill /F /IM winws2.exe` с повышением через `ShellExecuteW("runas")`,
-    т.к. у `winws2.exe` манифест `requireAdministrator`); `status()` → `(running, last_started)`,
+    а при отказе доступа — `taskkill /F /T /IM winws2.exe` с повышением через
+    `ShellExecuteExW("runas")` с ожиданием taskkill); результат проверяется по списку процессов,
+    и если `winws2.exe` остался — бросается `RuntimeError` (UI показывает ошибку, а не ложное
+    «остановлен»); `status()` → `(running, last_started)`,
     `is_running()`, `running_pids()` (снимок процессов Windows через `CreateToolhelp32Snapshot`).
   - `core/updater.py` — `Updater(zapret_dir)`: `check()` → `(available, latest, local)`
     (`get_latest_version` с raw GitHub, `get_local_version`: `.service\version.txt` → рекурсивно
@@ -39,12 +41,15 @@ GUI-оболочка (Python 3.13 + CustomTkinter) для Zapret `Flowseal/zapre
     временные файлы чистятся в `finally`.
 - `ui/` — слой интерфейса:
   - `ui/main_window.py` — `MainWindow`: только вёрстка/виджеты и вызовы `core`. Элементы сверху
-    вниз: «Выберите стратегию:», кнопка выбора (`NestedDropdown`; текст «Выбрать стратегию ▾»,
-    после выбора на ней же отображается имя стратегии `«<имя> ▾»`), ряд «Запустить» + «Открыть
-    папку Zapret», ряд индикатор («Не запущено» серым /
-    «Запущено: <имя>» зелёным) + «Закрыть батник» (неактивна, когда не запущено), статус
-    (красный `#e74c3c` / зелёный `#2ecc71`, «Обновление не требуется» и т.п.), «Обновить»
-    (появляется только при апдейте). Опрос `runner.status()` раз в секунду в главном потоке;
+    вниз: заголовок «Выберите стратегию:», строка выбора (`NestedDropdown`; кнопка «Выбрать
+    стратегию ▾» → после выбора `«<имя> ▾»`; справа от неё квадратная кнопка-иконка папки Zapret
+    без текста, глиф `\uED25` Segoe MDL2 Assets), крупная зелёная кнопка по центру «Запустить»
+    (ширина 286 = ширине строки выбора; при запущенном `winws2.exe` становится красной «Остановить»),
+    «Обновить»
+    (появляется только при апдейте). Отдельных текстовых меток/статусов в окне нет — только верхний
+    заголовок «Выберите стратегию:» и надписи на кнопках; ошибки/предупреждения показываются через
+    `messagebox`. При закрытии окна (`WM_DELETE_WINDOW`) вызывается `runner.stop()` —
+    автоостановка Zapret. Опрос `runner.status()` раз в секунду в главном потоке;
     проверка/скачивание обновлений — в daemon-потоке, UI обновляется через `root.after(0, ...)`.
   - `ui/dropdown.py` — `NestedDropdown`: два `tk.Toplevel` без рамки (`overrideredirect`,
     `-topmost`, фон `#1e1e1e`, hover `#2d5a88`, Segoe UI 12/11), меню 260 px / подменю 300 px;

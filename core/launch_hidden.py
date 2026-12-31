@@ -14,6 +14,10 @@ def launch_hidden(exe, args):
         wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_int,
     ]
     shell32.ShellExecuteW.restype = ctypes.c_void_p
+    debug_log = os.environ.get("ZAPRET_DEBUG_LOG")
+    args = list(args)
+    if debug_log:
+        args.append(f"--debug=@{debug_log}")
     params = subprocess.list2cmdline(args) if args else None
     result = shell32.ShellExecuteW(
         None, "runas", exe, params, os.path.dirname(exe) or None, 0

@@ -2,7 +2,7 @@
 
 import os
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageColor, ImageDraw, ImageFont
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ICON_PNG = os.path.join(BASE_DIR, "assets", "icon.png")
@@ -38,4 +38,23 @@ def load_icon_image(size=None):
         image = _fallback_icon()
     if size:
         image = image.resize((int(size), int(size)), Image.Resampling.LANCZOS)
+    return image
+
+
+def make_info_symbol_image(width=44, height=38, color="#8a8a8a", font_size=30):
+    """Перевёрнутый «!» (¡), точно отцентрированный по чернилам в области кнопки."""
+    image = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    try:
+        font = ImageFont.truetype(r"C:\Windows\Fonts\segoeuib.ttf", font_size)
+    except OSError:
+        font = ImageFont.load_default()
+    left, top, right, bottom = draw.textbbox((0, 0), "¡", font=font)
+    tw, th = right - left, bottom - top
+    x = (width - tw) / 2.0 - left
+    y = (height - th) / 2.0 - top
+    draw.text(
+        (x, y), "¡", font=font,
+        fill=ImageColor.getrgb(color) + (255,),
+    )
     return image

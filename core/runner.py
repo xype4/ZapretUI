@@ -140,9 +140,11 @@ def terminate_process(pid):
 class ZapretRunner:
     """Запуск, остановка и проверка состояния Zapret (процесс winws2.exe)."""
 
-    def __init__(self, zapret_dir, strategies):
+    def __init__(self, zapret_dir, strategies, debug_log_path=None):
         self.zapret_dir = zapret_dir
         self.strategies = strategies
+        self.debug_log_path = debug_log_path
+        self.debug_log_serial = 0
         self.last_started = None
         self._was_running = False
         self._launched_at = None
@@ -176,10 +178,20 @@ class ZapretRunner:
 
         hidden_bat = self._make_hidden_bat(path)
         bat_to_run = hidden_bat or path
+        env = {**os.environ, "NO_UPDATE_CHECK": "1"}
+        if self.debug_log_path:
+            self.debug_log_serial += 1
+            try:
+                with open(self.debug_log_path, "w", encoding="utf-8"):
+                    pass
+            except OSError:
+                pass
+            env["ZAPRET_DEBUG_LOG"] = self.debug_log_path
         try:
             proc = subprocess.Popen(
                 ["cmd.exe", "/c", bat_to_run],
                 cwd=self.zapret_dir,
+                env=env,
                 creationflags=subprocess.CREATE_NO_WINDOW,
             )
         except Exception:

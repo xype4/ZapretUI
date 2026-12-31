@@ -1,15 +1,24 @@
 import os
+import tempfile
 import threading
 import tkinter as tk
 from tkinter import messagebox
 
 import customtkinter as ctk
 
-from core.config import get_last_choice, set_last_choice
+from core.config import (
+    get_check_services,
+    get_last_choice,
+    set_check_services,
+    set_last_choice,
+)
 from core.runner import ZapretRunner
 from core.strategies import StrategyRepository
+from core.strategy_check import SERVICES, StrategyChecker
 from core.updater import Updater
 from ui.dropdown import NestedDropdown
+from ui.icon import make_info_symbol_image
+from ui.tabs import TabManager
 from ui.tray import TrayIcon
 from ui.tray_menu import TrayMenu
 
@@ -25,11 +34,21 @@ INFO_TEXT = (
 
 
 class MainWindow:
+    MAX_LOG_LINES = 5000
+
     def __init__(self, root, zapret_dir):
         self.root = root
         self.zapret_dir = zapret_dir
         self.strategies = StrategyRepository(zapret_dir)
-        self.runner = ZapretRunner(zapret_dir, self.strategies)
+        self._winws_log_path = os.path.join(
+            tempfile.gettempdir(), f"zapret_gui_winws_{os.getpid()}.log"
+        )
+        self._winws_log_offset = 0
+        self._winws_log_serial = 0
+        self.runner = ZapretRunner(
+            zapret_dir, self.strategies, debug_log_path=self._winws_log_path
+        )
+        self.strategy_checker = StrategyChecker(zapret_dir, runner=self.runner)
         self.updater = Updater(zapret_dir)
 
         self.bat_files = self.strategies.find_bats()
@@ -44,6 +63,9 @@ class MainWindow:
         self._update_local = None
         self._info_win = None
         self._info_hide_job = None
+        self._checking = False
+        self._check_cancel = None
+        self._found_strategy = None
         self.tray = None
         self.single_instance = None
         self._build()
@@ -57,8 +79,77 @@ class MainWindow:
         self.root.protocol("WM_DELETE_WINDOW", self._hide_to_tray)
 
     def _build(self):
-        # Контейнер по центру окна (без рамки и фона — только выравнивание)
-        self.content = ctk.CTkFrame(self.root, fg_color="transparent")
+        # Единый менеджер вкладок: панель значков слева, страницы справа
+        self.tabs = TabManager(self.root, on_change=self._on_tab_change)
+        self.page_main = self.tabs.add_tab("strategies", "\uEA18")
+        self.page_empty = self.tabs.add_tab("empty", "\uE721")
+        self.page_log = self.tabs.add_tab("logs", "\uE8FD")
+
+        # Вкладка логов: winws2 (--debug=@временный_файл) + лог проверки стратегий
+        self.log_box = ctk.CTkTextbox(
+            self.page_log,
+            fg_color="#1b1b1b",
+            text_color="#d8d8d8",
+            corner_radius=8,
+            font=("Consolas", 11),
+            wrap="none",
+            state="disabled",
+        )
+        self.log_box.pack(fill="both", expand=True, padx=12, pady=12)
+
+        # Вторая вкладка: выбор сервисов и запуск/остановка проверки стратегий
+        self.check_content = ctk.CTkFrame(self.page_empty, fg_color="transparent")
+        self.check_content.pack(expand=True)
+
+        self.services_frame = ctk.CTkFrame(
+            self.check_content, fg_color="transparent"
+        )
+        self.services_frame.pack(pady=(0, 16))
+        self.service_vars = {}
+        self.service_switches = {}
+        saved_services = get_check_services()
+        for idx, name in enumerate(SERVICES):
+            var = tk.BooleanVar(value=bool(saved_services.get(name, True)))
+            self.service_vars[name] = var
+            sw = ctk.CTkSwitch(
+                self.services_frame,
+                text=name,
+                variable=var,
+                onvalue=True,
+                offvalue=False,
+                command=self._save_service_states,
+            )
+            sw.grid(row=idx // 2, column=idx % 2, padx=18, pady=4, sticky="w")
+            self.service_switches[name] = sw
+
+        self.check_btn = ctk.CTkButton(
+            self.check_content,
+            text="Проверить стратегии",
+            command=self._check_strategies,
+            width=286,
+            height=42,
+        )
+        self.check_btn.pack()
+        self._check_btn_fg = self.check_btn.cget("fg_color")
+        self._check_btn_hover = self.check_btn.cget("hover_color")
+        self._check_btn_text = self.check_btn.cget("text_color")
+
+        self.check_result = ctk.CTkLabel(
+            self.check_content, text="", text_color="#2ecc71"
+        )
+        self.apply_strategy_btn = ctk.CTkButton(
+            self.check_content,
+            text="Стратегия найдена",
+            command=self._apply_found_strategy,
+            width=400,
+            height=42,
+            fg_color="#2ecc71",
+            hover_color="#27ae60",
+            text_color="#ffffff",
+        )
+
+        # Контейнер по центру страницы стратегий
+        self.content = ctk.CTkFrame(self.page_main, fg_color="transparent")
         self.content.pack(expand=True)
 
         ctk.CTkLabel(
@@ -125,16 +216,25 @@ class MainWindow:
         if last and last in self.bat_files:
             self._select(last)
 
-        # Значок информации в правом верхнем углу окна (лупа)
+        # Значок информации (перевёрнутый «!») внизу левой панели вкладок
+        self.info_symbol = ctk.CTkImage(
+            light_image=make_info_symbol_image(20, 30, "#8a8a8a", font_size=30),
+            dark_image=make_info_symbol_image(20, 30, "#8a8a8a", font_size=30),
+            size=(20, 30),
+        )
         self.info_btn = ctk.CTkButton(
-            self.root,
-            text="\uE721",
-            font=("Segoe MDL2 Assets", 18),
-            width=38,
-            height=28,
+            self.tabs.sidebar,
+            text="",
+            image=self.info_symbol,
+            width=44,
+            height=38,
+            corner_radius=10,
+            fg_color="transparent",
+            hover_color="#303030",
+            text_color="#8a8a8a",
             command=self._show_info,
         )
-        self.info_btn.place(relx=1.0, x=-12, y=10, anchor="ne")
+        self.info_btn.place(relx=0.5, rely=1.0, y=-14, anchor="s")
         self.info_btn.bind("<Enter>", self._on_info_enter)
         self.info_btn.bind("<Leave>", self._on_info_leave)
         self.root.bind(
@@ -145,11 +245,187 @@ class MainWindow:
 
         self._auto_check_update()
         self._poll_running()
+        self._poll_winws_log()
 
     def _select(self, name):
         self.selected_name = name
         self.menu_btn.configure(text=f"{name} ▾")
         self._update_run_button_state()
+
+    def _on_tab_change(self, _key):
+        self._hide_info()
+        dropdown = getattr(self, "dropdown", None)
+        if dropdown is not None:
+            dropdown.close()
+
+    def _check_strategies(self):
+        if self._checking:
+            if self._check_cancel is not None:
+                self._check_cancel.set()
+                self.check_btn.configure(text="Остановка...", state="disabled")
+            return
+        services = [
+            name for name, var in self.service_vars.items() if var.get()
+        ]
+        if not services:
+            messagebox.showwarning("Внимание", "Выберите хотя бы один сервис")
+            return
+        self._checking = True
+        self._check_cancel = threading.Event()
+        self._found_strategy = None
+        self._show_check_message("")
+        for sw in self.service_switches.values():
+            sw.configure(state="disabled")
+        self.check_btn.configure(
+            text="Остановить проверку",
+            state="normal",
+            fg_color="#e74c3c",
+            hover_color="#c0392b",
+        )
+        event = self._check_cancel
+        threading.Thread(
+            target=self._strategy_check_worker,
+            args=(event, services),
+            daemon=True,
+        ).start()
+
+    def _strategy_check_worker(self, event, services):
+        error = None
+        try:
+            self.strategy_checker.run(
+                cancel_event=event,
+                services=services,
+                on_log=self._on_strategy_log,
+            )
+        except Exception as e:
+            error = str(e)
+            self._in_ui(
+                messagebox.showerror, "Ошибка", f"Ошибка проверки стратегий: {e}"
+            )
+        finally:
+            self._in_ui(self._finish_strategy_check, error)
+
+    def _save_service_states(self):
+        try:
+            set_check_services(
+                {name: bool(var.get()) for name, var in self.service_vars.items()}
+            )
+        except Exception:
+            pass
+
+    def _hide_check_widgets(self):
+        if self.check_result.winfo_ismapped():
+            self.check_result.pack_forget()
+        if self.apply_strategy_btn.winfo_ismapped():
+            self.apply_strategy_btn.pack_forget()
+
+    def _show_check_message(self, text, color="#e74c3c"):
+        self._hide_check_widgets()
+        if text:
+            self.check_result.configure(text=text, text_color=color)
+            self.check_result.pack(pady=(12, 0))
+
+    def _show_found_button(self, name):
+        self._hide_check_widgets()
+        self._found_strategy = name
+        self.apply_strategy_btn.configure(
+            text=f"Стратегия найдена: {name}", state="normal"
+        )
+        self.apply_strategy_btn.pack(pady=(12, 0))
+
+    def _apply_found_strategy(self):
+        name = getattr(self, "_found_strategy", None)
+        if not name:
+            name = getattr(self.strategy_checker, "found_strategy", None)
+        if not name:
+            return
+        self._select(name)
+        try:
+            set_last_choice(name)
+        except Exception:
+            pass
+        self.tabs.select("strategies")
+
+    def _on_strategy_log(self, text):
+        self._in_ui(self._append_log, text)
+
+    def _append_log(self, text):
+        if not text:
+            return
+        try:
+            self.log_box.configure(state="normal")
+            self.log_box.insert("end", text)
+            end_index = str(self.log_box.index("end-1c"))
+            line_no, col = (int(part) for part in end_index.split("."))
+            content_lines = line_no - 1 if (col == 0 and line_no > 1) else line_no
+            if content_lines > self.MAX_LOG_LINES:
+                excess = content_lines - self.MAX_LOG_LINES
+                self.log_box.delete("1.0", f"{excess + 1}.0")
+            self.log_box.see("end")
+            self.log_box.configure(state="disabled")
+        except Exception:
+            pass
+
+    def _poll_winws_log(self):
+        self._read_winws_log()
+        try:
+            if not self._closing and self.root.winfo_exists():
+                self.root.after(200, self._poll_winws_log)
+        except Exception:
+            pass
+
+    def _read_winws_log(self):
+        path = self._winws_log_path
+        serial = getattr(self.runner, "debug_log_serial", 0)
+        if serial != self._winws_log_serial:
+            self._winws_log_serial = serial
+            self._winws_log_offset = 0
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            return
+        if size < self._winws_log_offset:
+            self._winws_log_offset = 0
+        if size == self._winws_log_offset:
+            return
+        try:
+            with open(path, "rb") as f:
+                f.seek(self._winws_log_offset)
+                data = f.read()
+        except OSError:
+            return
+        if not data:
+            return
+        self._winws_log_offset += len(data)
+        self._append_log(data.decode("utf-8", errors="ignore"))
+
+    def _finish_strategy_check(self, error=None):
+        self._checking = False
+        self._check_cancel = None
+        for sw in self.service_switches.values():
+            sw.configure(state="normal")
+        try:
+            self.check_btn.configure(
+                text="Проверить стратегии",
+                state="normal",
+                fg_color=self._check_btn_fg,
+                hover_color=self._check_btn_hover,
+                text_color=self._check_btn_text,
+            )
+        except Exception:
+            pass
+        found = getattr(self.strategy_checker, "found_strategy", None)
+        cancelled = getattr(self.strategy_checker, "cancelled", False)
+        if error:
+            self._show_check_message("Ошибка проверки", "#e74c3c")
+        elif found:
+            self._show_found_button(found)
+        elif cancelled:
+            self._show_check_message("Проверка прервана", "gray50")
+        else:
+            self._show_check_message(
+                "Подходящая стратегия не найдена", "#e74c3c"
+            )
 
     def _update_run_button_state(self):
         enabled = self._is_running or bool(self.selected_name)
@@ -317,6 +593,8 @@ class MainWindow:
         if self._closing:
             return
         self._closing = True
+        if self._check_cancel is not None:
+            self._check_cancel.set()
         self._hide_info()
         self.tray_menu.hide()
         if self.single_instance is not None:
@@ -330,6 +608,11 @@ class MainWindow:
                 self.runner.stop()
         except Exception as e:
             messagebox.showerror("Ошибка", str(e))
+        try:
+            if os.path.exists(self._winws_log_path):
+                os.remove(self._winws_log_path)
+        except OSError:
+            pass
         try:
             self.root.destroy()
         except Exception:
@@ -387,13 +670,13 @@ class MainWindow:
 
         win.update_idletasks()
         width = max(win.winfo_reqwidth(), 360)
-        x = (
-            self.info_btn.winfo_rootx()
-            + self.info_btn.winfo_width()
-            - width
-        )
-        y = self.info_btn.winfo_rooty() + self.info_btn.winfo_height() + 6
-        win.geometry(f"{width}x{win.winfo_reqheight()}+{x}+{y}")
+        height = win.winfo_reqheight()
+        screen_w = win.winfo_screenwidth()
+        x = self.info_btn.winfo_rootx() + self.info_btn.winfo_width() + 8
+        x = min(x, screen_w - width - 8)
+        y = self.info_btn.winfo_rooty() + self.info_btn.winfo_height() - height
+        y = max(8, y)
+        win.geometry(f"{width}x{height}+{x}+{y}")
         self._info_win = win
 
     def _hide_info(self):

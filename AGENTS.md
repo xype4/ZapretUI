@@ -30,18 +30,23 @@ GUI-оболочка (Python 3.13 + CustomTkinter) для Zapret `Flowseal/zapre
 - `ui/icon.py` — `load_icon_image(size)` (PIL-загрузка `assets/icon.png` с fallback-генерацией).
 - `core/` — внутренняя логика (без Tkinter):
   - `core/config.py` — пути в `%APPDATA%\ZapretGUI` (`zapret\`, `data\settings.json`),
-    `get_zapret_dir`, `get_last_choice`, `set_last_choice`, `load/save_settings`.
+    `get_zapret_dir`, `get_last_choice`, `set_last_choice`, `load/save_settings`;
+    `get_check_services()` / `set_check_services(dict)` — сохранение состояний переключателей
+    сервисов в `settings.json` (ключ `check_services`: `{"Discord": bool, "YouTube": bool,
+    "Google": bool, "Cloudflare": bool}`).
   - `core/strategies.py` — `StrategyRepository(zapret_dir)`: `find_bats()` (только `general*.bat`),
     `group_bats(bats)` (General / General Fake / General Simple), `categorize`, `path`, `exists`.
   - `core/single_instance.py` — `SingleInstance`: локальный сокет `127.0.0.1:47821`; `acquire()`
     возвращает False, если приложение уже запущено (и шлёт `show` первому экземпляру); `start()`
     слушает сокет, `close()` освобождает порт.
-  - `core/runner.py` — `ZapretRunner(zapret_dir, strategies)`: `launch(name)` — делает временную
+  - `core/runner.py` — `ZapretRunner(zapret_dir, strategies, debug_log_path=None)`: `launch(name)` — делает временную
     копию bat (`_zapret_hidden_*.bat`), заменяя `start "..." /min "%BIN%winws2.exe"` на вызов
     `core/launch_hidden.py` (в frozen-exe — `"<exe>" --launch-hidden ...`), и запускает её через `cmd.exe /c` с `CREATE_NO_WINDOW` (копия
     удаляется после завершения cmd); `core/launch_hidden.py` поднимает `winws2.exe` скрыто через
     `ShellExecuteW("runas", ..., SW_HIDE)` — консоль не появляется, bat при этом полностью
-    отрабатывает (service.bat и т.д.); `stop()` — завершение `winws2.exe` (`TerminateProcess`,
+    отрабатывает (service.bat и т.д.); если задан `debug_log_path`, файл усекается, счётчик
+    `debug_log_serial` увеличивается, в окружение передаётся `ZAPRET_DEBUG_LOG`, а `launch_hidden.py`
+    добавляет к аргументам `winws2.exe` штатный `--debug=@<файл>` (лог winws2); `stop()` — завершение `winws2.exe` (`TerminateProcess`,
     а при отказе доступа — `taskkill /F /T /IM winws2.exe` с повышением через
     `ShellExecuteExW("runas")` с ожиданием taskkill); результат проверяется по списку процессов,
     и если `winws2.exe` остался — бросается `RuntimeError` (UI показывает ошибку, а не ложное
@@ -52,6 +57,34 @@ GUI-оболочка (Python 3.13 + CustomTkinter) для Zapret `Flowseal/zapre
     `version.txt` → `LOCAL_VERSION` из `service.bat`), `download_and_extract(progress_cb)` —
     релизный zip с GitHub API, распаковка, копирование поверх; `lists\*-user.txt` сохраняются,
     временные файлы чистятся в `finally`.
+- `ui/tabs.py` — `TabManager`: единый менеджер вкладок (тёмная вертикальная панель значков
+  слева шириной 64 px: активная вкладка с фоном `#2b2b2b` и фиолетовым индикатором `#8b7cf6`,
+  иконки Segoe MDL2 Assets; справа контейнер страниц). Вкладки: `strategies` (иконка щита `\uEA18`,
+  текущее содержимое), `empty` (иконка лупы `\uE721`: переключатели сервисов
+  Discord / YouTube / Google / Cloudflare — состояния читаются из `settings.json`
+  (`check_services`) и сохраняются при каждом переключении; кнопка «Проверить стратегии» /
+  «Остановить проверку»; под ней `check_result` для сообщений «не найдена»/«прервана»/«ошибка»
+  или зелёная кнопка `apply_strategy_btn` «Стратегия найдена: <имя>» — по нажатию выбирает
+  стратегию на первой вкладке (`_select`, `set_last_choice`), переключает на `strategies`,
+  но не запускает её) и `logs` (иконка списка `\uE8FD`: read-only `CTkTextbox` на всю
+  страницу — живой текст логов winws2 и проверки стратегий, никуда не сохраняется);
+  переключение — клик по иконке (`tabs.select(key)`), при смене вкладки закрываются меню/подсказка.
+- `core/strategy_check.py` — `StrategyChecker(zapret_dir, runner=None, strategies=None, max_workers=24)`:
+  своя проверка стратегий (не через `service.bat`): для каждого `general*.bat` запускает его через
+  `ZapretRunner` (с `NO_UPDATE_CHECK=1`), ждёт появления `winws2.exe`, параллельно
+  (`ThreadPoolExecutor`) проверяет цели из `utils\targets.txt` (или `DEFAULT_TARGETS`): для URL —
+  `curl` HTTP1.1 / TLS1.2 / TLS1.3 (`OK` / `ERROR` / `SSL` / `UNSUP`), плюс `ping`; для `PING:ip` —
+  только `ping`; затем останавливает стратегию. Лог никуда не пишется: `run(..., on_log=callback)`
+  построчно отдаёт текст в callback и копит в `log_text` (в UI — на вкладке `logs`), обновляя его
+  после каждой стратегии (в конце — итоги по OK/ошибкам/среднему пингу и лучшая стратегия);
+  `cancel_event` прерывает проверку после текущей стратегии. В `run(services=[...])` проверяются
+  только цели выбранных сервисов (группировка по имени цели: Discord / YouTube / Google /
+  Cloudflare), стратегия считается подходящей, если все цели выбранных сервисов прошли (URL:
+  все токены `OK`/`UNSUP`, ping-only: пинг не `Timeout`); при первой подходящей проверка
+  останавливается, имя пишется в `found_strategy` и лог (`Найдена подходящая стратегия: ...`).
+  На второй вкладке кнопка «Проверить стратегии» во время работы становится красной
+  «Остановить проверку» (повторное нажатие выставляет `cancel_event`), после завершения
+  возвращается обратно.
 - `ui/` — слой интерфейса:
   - `ui/main_window.py` — `MainWindow`: только вёрстка/виджеты и вызовы `core`. Элементы сверху
     вниз: заголовок «Выберите стратегию:», строка выбора (`NestedDropdown`; кнопка «Выбрать
@@ -61,16 +94,23 @@ GUI-оболочка (Python 3.13 + CustomTkinter) для Zapret `Flowseal/zapre
     без выбранной стратегии неактивна и серая `#555555`), красная кнопка «Обновить: <текущая> → <новая>»
     шириной 286 (появляется над кнопкой запуска только при наличии обновления; во время обновления
     на ней показываются «Загрузка... N%» / «Распаковка... N%» / «Установка...», затем скрывается).
-    В правом верхнем углу окна — кнопка-иконка лупы (глиф `\uE721` Segoe MDL2 Assets): при наведении
-    показывает тёмное информационное окно с пояснением, чем различаются General / General Fake /
-    General Simple (`INFO_TITLE`, `INFO_TEXT`). Отдельных текстовых меток/статусов в окне нет — только верхний
+    Внизу левой панели вкладок — кнопка-иконка информации 44×38 (как кнопки вкладок; перевёрнутый «!»,
+    `¡` рисуется через Pillow `make_info_symbol_image(20, 30)` и центрируется в CTkImage): при наведении
+    показывает тёмное информационное окно справа от панели с пояснением, чем различаются
+    General / General Fake / General Simple (`INFO_TITLE`, `INFO_TEXT`). Отдельных текстовых
+    меток/статусов в окне нет — только верхний
     заголовок «Выберите стратегию:» и надписи на кнопках; ошибки/предупреждения показываются через
     `messagebox`. Закрытие окна (`WM_DELETE_WINDOW`) не завершает приложение и не останавливает
     стратегию — окно скрывается в трей (`_hide_to_tray`); окно возвращается через «Открыть окно»
     в меню трея. Финальное закрытие — только пункт «Закрыть» в трее (`_final_close`): принудительно
     останавливает `winws2.exe` (`runner.stop()`), останавливает трей и закрывает приложение.
     Опрос `runner.status()` раз в секунду в главном потоке; проверка/скачивание обновлений — в
-    daemon-потоке, UI обновляется через `root.after(0, ...)`.
+    daemon-потоке, UI обновляется через `root.after(0, ...)`. Лог winws2 пишется во временный
+    `%TEMP%\zapret_gui_winws_<pid>.log` (через `--debug=@<файл>`), UI опрашивает его каждые 200 мс
+    (`_poll_winws_log`, смещение сбрасывается при смене `debug_log_serial`) и дописывает текст в
+    `log_box` вкладки `logs`; туда же `_on_strategy_log` добавляет текст проверки стратегий;
+    в `log_box` хранятся только последние 5000 строк (`MAX_LOG_LINES`) — старые удаляются из начала.
+    Временный файл удаляется при финальном закрытии; в `%APPDATA%` логи не сохраняются.
   - `ui/tray.py` — `TrayIcon` (pystray + Pillow): иконка «ZapretGUI» в системном трее (в скрытых
     значках); `_TrayIcon` переопределяет `_on_notify`: левый клик — открыть окно, правый — показать
     кастомное меню. Колбэки из потока pystray пробрасываются в Tk через `_in_ui` (`root.after`).

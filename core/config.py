@@ -48,3 +48,15 @@ def set_last_choice(name):
     settings = load_settings()
     settings["last_bat"] = name
     save_settings(settings)
+
+
+def get_check_services():
+    """Сохранённые состояния переключателей сервисов (словарь имя -> bool)."""
+    value = load_settings().get("check_services")
+    return value if isinstance(value, dict) else {}
+
+
+def set_check_services(values):
+    settings = load_settings()
+    settings["check_services"] = {str(k): bool(v) for k, v in values.items()}
+    save_settings(settings)

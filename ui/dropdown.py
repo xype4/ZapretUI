@@ -1,3 +1,4 @@
+import time
 import tkinter as tk
 
 import customtkinter as ctk
@@ -20,6 +21,8 @@ class NestedDropdown:
         self.menu_win = None
         self.sub_win = None
         self._focus_job = None
+        self._pointer_job = None
+        self._outside_since = None
 
         self.master.bind("<Configure>", self._on_master_move, add="+")
 
@@ -99,6 +102,7 @@ class NestedDropdown:
 
         self.menu_win.bind("<FocusOut>", self._on_focus_out)
         self.menu_win.after(50, lambda: self._grab_focus(self.menu_win))
+        self._start_pointer_watch()
 
     def _grab_focus(self, win):
         try:
@@ -106,6 +110,55 @@ class NestedDropdown:
                 win.focus_force()
         except Exception:
             pass
+
+    def _start_pointer_watch(self):
+        if self._pointer_job is not None:
+            try:
+                self.master.after_cancel(self._pointer_job)
+            except Exception:
+                pass
+            self._pointer_job = None
+        self._outside_since = None
+        self._pointer_job = self.master.after(120, self._poll_pointer)
+
+    def _pointer_inside_area(self):
+        try:
+            px, py = self.master.winfo_pointerxy()
+        except Exception:
+            return True
+        for w in (self.menu_win, self.sub_win, self.button):
+            if w is None:
+                continue
+            try:
+                if not w.winfo_exists():
+                    continue
+                x, y = w.winfo_rootx(), w.winfo_rooty()
+                width, height = w.winfo_width(), w.winfo_height()
+            except Exception:
+                continue
+            margin = 3
+            if (x - margin <= px < x + width + margin
+                    and y - margin <= py < y + height + margin):
+                return True
+        return False
+
+    def _poll_pointer(self):
+        self._pointer_job = None
+        if self.menu_win is None:
+            return
+        if self._pointer_inside_area():
+            self._outside_since = None
+        else:
+            now = time.monotonic()
+            if self._outside_since is None:
+                self._outside_since = now
+            elif now - self._outside_since >= 0.35:
+                self.close()
+                return
+        try:
+            self._pointer_job = self.master.after(100, self._poll_pointer)
+        except Exception:
+            self._pointer_job = None
 
     def _open_submenu(self, category):
         self._close_submenu()
@@ -166,6 +219,13 @@ class NestedDropdown:
             except Exception:
                 pass
             self._focus_job = None
+        if self._pointer_job is not None:
+            try:
+                self.master.after_cancel(self._pointer_job)
+            except Exception:
+                pass
+            self._pointer_job = None
+        self._outside_since = None
         self._close_submenu()
         if self.menu_win is not None:
             try:

@@ -64,7 +64,16 @@ class Updater:
         local = get_local_version(self.zapret_dir)
         return local is None or local != latest, latest, local
 
-    def download_and_extract(self, progress_cb=None):
+    def download_and_extract(self, progress_cb=None, stage_cb=None):
+        """Скачивает и распаковывает релиз.
+
+        stage_cb(этап) вызывается с "download" / "extract" / "copy";
+        progress_cb(доля 0..1) — прогресс текущего этапа.
+        """
+        def report_stage(stage):
+            if stage_cb:
+                stage_cb(stage)
+
         tmp_path = None
         extract_dir = None
         try:
@@ -78,6 +87,7 @@ class Updater:
             url = zip_asset["browser_download_url"]
 
             # 2. Скачивание во временный файл
+            report_stage("download")
             with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
                 resp = requests.get(url, timeout=60, stream=True)
                 resp.raise_for_status()
@@ -91,9 +101,15 @@ class Updater:
                 tmp_path = tmp.name
 
             # 3. Распаковка
+            report_stage("extract")
             extract_dir = tempfile.mkdtemp()
             with zipfile.ZipFile(tmp_path, "r") as z:
-                z.extractall(extract_dir)
+                members = z.infolist()
+                total_members = len(members)
+                for index, member in enumerate(members, 1):
+                    z.extract(member, extract_dir)
+                    if progress_cb and total_members:
+                        progress_cb(index / total_members)
 
             entries = os.listdir(extract_dir)
             if len(entries) == 1 and os.path.isdir(os.path.join(extract_dir, entries[0])):
@@ -102,6 +118,7 @@ class Updater:
                 src_root = extract_dir
 
             # 4. Копирование поверх с сохранением пользовательских списков
+            report_stage("copy")
             self._merge_release(src_root)
         finally:
             if tmp_path and os.path.exists(tmp_path):

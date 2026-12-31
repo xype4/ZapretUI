@@ -36,7 +36,9 @@ GUI-оболочка (Python 3.13 + CustomTkinter) для Zapret `Flowseal/zapre
     `get_zapret_dir`, `get_last_choice`, `set_last_choice`, `load/save_settings`;
     `get_check_services()` / `set_check_services(dict)` — сохранение состояний переключателей
     сервисов в `settings.json` (ключ `check_services`: `{"Discord": bool, "YouTube": bool,
-    "Google": bool, "Cloudflare": bool}`).
+    "Google": bool, "Cloudflare": bool}`); `get_run_toggles()` / `set_run_toggles(dict)` —
+    переключатели «Запускать Zapret/TgWsProxy» (ключ `run_toggles`: `{"zapret": bool, "tgws": bool}`,
+    по умолчанию оба True).
   - `core/strategies.py` — `StrategyRepository(zapret_dir)`: `find_bats()` (только `general*.bat`),
     `group_bats(bats)` (General / General Fake / General Simple), `categorize`, `path`, `exists`.
   - `core/single_instance.py` — `SingleInstance`: локальный сокет `127.0.0.1:47821`; `acquire()`
@@ -60,7 +62,7 @@ GUI-оболочка (Python 3.13 + CustomTkinter) для Zapret `Flowseal/zapre
     `version.txt` → `LOCAL_VERSION` из `service.bat`), `download_and_extract(progress_cb)` —
     релизный zip с GitHub API, распаковка, копирование поверх; `lists\*-user.txt` сохраняются,
     временные файлы чистятся в `finally`.
-- `core/strategy_check.py` — `StrategyChecker(zapret_dir, runner=None, strategies=None, max_workers=24)`:
+- `core/strategy_check.py` — `StrategyChecker(zapret_dir, runner=None, strategies=None, max_workers=24, check_timeout=15.0)`:
   своя проверка стратегий (не через `service.bat`): для каждого `general*.bat` запускает его через
   `ZapretRunner` (с `NO_UPDATE_CHECK=1`), ждёт появления `winws2.exe`, параллельно
   (`ThreadPoolExecutor`) проверяет цели из `utils\targets.txt` (или `DEFAULT_TARGETS`): для URL —
@@ -71,11 +73,31 @@ GUI-оболочка (Python 3.13 + CustomTkinter) для Zapret `Flowseal/zapre
   `run(..., on_progress=callback)` дополнительно сообщает ход проверки
   `(strategy, target, result, done, total)` — в UI это строка прогресса на вкладке поиска
   («Проверка: <стратегия>» + «<цель> — <результат> (done/total)»);
+  жёсткий лимит на проверку одной стратегии — `check_timeout` (по умолчанию 15 с,
+  `DEFAULT_CHECK_TIMEOUT`): незавершённые проверки помечаются `ERROR`/`Timeout`, в лог пишется
+  «Превышено время проверки стратегии», пул `_NonBlockingPool` при выходе не ждёт зависших потоков;
   `cancel_event` прерывает проверку после текущей стратегии. В `run(services=[...])` проверяются
   только цели выбранных сервисов (группировка по имени цели: Discord / YouTube / Google /
   Cloudflare), стратегия считается подходящей, если все цели выбранных сервисов прошли (URL:
   все токены `OK`/`UNSUP`, ping-only: пинг не `Timeout`); при первой подходящей проверка
   останавливается, имя пишется в `found_strategy` и лог (`Найдена подходящая стратегия: ...`).
+- `core/telegram_proxy.py` — `TgWsProxyManager(base_dir=None)` (каталог по умолчанию
+  `%APPDATA%\ZapretGUI\tgws`): скачивание `TgWsProxy_windows.exe` (последний релиз
+  `Flowseal/tg-ws-proxy` через `releases/latest/download`, `requests` с прогрессом, при сбое —
+  запасной системный `curl.exe`, запись во временный `.part` и атомарная замена), `is_downloaded()`,
+  `start()` — запуск `TgWsProxy_windows.exe --portable` с `CREATE_NO_WINDOW` (создаёт маркер
+  `.first_run_done_mtproto`, чтобы не показывалось первое окно TgWsProxy), `stop()` —
+  `taskkill /F /T /PID` (и добивание оставшихся процессов `TgWsProxy_windows.exe`),
+  `is_running()`, `owns_process()`, `get_proxy_config()` → `(port, secret)` из
+  `TgWsProxy_data\config.json`, `get_proxy_url()` → `tg://proxy?server=127.0.0.1&port=<port>&secret=dd<secret>`;
+  версии: при загрузке сохраняется `version.txt` рядом с exe,
+  `get_local_version()`/`get_latest_version()` (GitHub API `releases/latest`, fallback — редирект
+  `/releases/latest`), `check_update()` → `(available, latest, local)` (если последняя версия не
+  получена — available=False; без `version.txt` локальная версия считается неизвестной, и
+  обновление доступно). TgWsProxy — локальный MTProto-прокси (127.0.0.1:1443),
+  поднимающий туннель к Telegram через WebSocket (`kws*.web.telegram.org`) и доступный IP
+  `149.154.167.220`; пользовательские данные TgWsProxy хранятся в его портативной папке
+  `TgWsProxy_data`.
 - `ui/` — слой интерфейса (4 файла интерфейса + тема):
   - `ui/theme.py` — **единое место для цветов, шрифтов, размеров и иконок**: палитра (`COLOR_*`),
     шрифты (`FONT_*`, путь к `segoeuib.ttf`), размеры окна/сайдбара/
@@ -83,28 +105,66 @@ GUI-оболочка (Python 3.13 + CustomTkinter) для Zapret `Flowseal/zapre
     `APP_USER_MODEL_ID`. В остальных `.py` нет захардкоженных цветов и шрифтов — только `theme.*`.
   - `ui/main_window.py` — `MainWindow`: рисует тулбар (`sidebar` — тёмная панель 64 px со
     значками вкладок `strategies`/`search`/`logs`: активная вкладка с фоном `#2b2b2b` и
-    индикатором `#8b7cf6`) и контейнер (`content`); при клике по иконке в контейнер
+    индикатором `#8b7cf6`; внизу тулбара кнопка-иконка папки `\uED25` (`_build_folder_button`,
+    над кнопкой информации, открывает `%APPDATA%\ZapretGUI` через `_open_appdata_folder`) и
+    кнопка информации) и контейнер (`content`); при клике по иконке в контейнер
     подставляется соответствующая страница (`_add_tab`/`select_tab`). Здесь же связка с `core`
-    (StrategyRepository, ZapretRunner, StrategyChecker, Updater), обновление, трей, single-instance,
+    (StrategyRepository, ZapretRunner, StrategyChecker, Updater), обновление (перед этапом `copy`
+    запущенная стратегия останавливается, после обновления — в том числе при ошибке — перезапускается
+    через `_restart_after_update`; во время обновления кнопка запуска игнорируется), трей, single-instance,
     проверка/лог winws2, информационная подсказка внизу тулбара (кнопка 44×38, перевёрнутый «!»
     `¡` рисуется через Pillow `make_info_symbol_image`, при наведении тёмное окно с отличиями
     General / General Fake / General Simple). Закрытие окна (`WM_DELETE_WINDOW`) скрывает окно в
     трей (`_hide_to_tray`), не останавливая стратегию; финальное закрытие — пункт «Закрыть» в
-    трее (`_final_close`): останавливает `winws2.exe`, трей, удаляет временный лог, закрывает окно.
+    трее (`_final_close`): останавливает `winws2.exe` и запущенный им TgWsProxy (`owns_process()`),
+    трей, удаляет временный лог, закрывает окно. Главная вкладка объединяет Zapret и TgWsProxy:
+    `_update_tgws()` — фоновая загрузка/обновление TgWsProxy в `%APPDATA%\ZapretGUI\tgws`
+    с прогрессом в статусе/кнопке (`_on_tgws_download_progress`/`_apply_tgws_download_progress`);
+    если прокси был запущен — в воркере останавливается перед загрузкой и перезапускается после
+    (в том числе при ошибке), затем `_begin_launching({"zapret": False, "tgws": True})`;
+    `_auto_check_tgws_update()`/`_apply_tgws_update_info()` проверяют версию в фоне (если exe
+    скачан), `_refresh_tgws_update_ui()` держит кнопку обновления TgWsProxy всегда видимой:
+    красная активная «Обновить TgWsProxy» (не скачан или старая версия) или «Скачивание... N%»,
+    либо зелёная неактивная «TgWsProxy актуален»; аналогично кнопка Zapret (`_show_update_btn` —
+    красная «Обновить Zapret», `_hide_update_btn` — зелёная неактивная «Zapret актуален»).
+    `_open_in_telegram()` открывает `get_proxy_url()` через `webbrowser.open`: если
+    `Telegram.exe` уже запущен (`find_process_ids("Telegram.exe")`) — отправляет ссылку сразу;
+    если нет — запускает Telegram, ждёт появления процесса и через ~1.5 с повторно отправляет
+    `tg://`-ссылку (первый запуск Telegram может проигнорировать URL); при неудаче копирует
+    ссылку в буфер и показывает её. Кнопка «Открыть в Telegram» активна только при запущенном
+    TgWsProxy и доступном конфиге (`set_open_tg_enabled` в `_refresh_telegram_state`).
+    `_zapret_installed()` = есть `bat_files`; `_refresh_switch_states()` →
+    `apply_switch_availability`: если Zapret не установлен или TgWsProxy не скачан, соответствующий
+    переключатель неактивен и выключен (сохранённые `run_toggles` при этом не теряются);
+    `_on_run_toggles_change()` обновляет сохранённые значения только для доступных компонентов;
+    `_toggle_run()` → `_start_all()` запускает Zapret (если выбран `selected_name` и включён
+    переключатель `run_zapret`) и/или TgWsProxy (если скачан и включён `run_tgws`) и ждёт оба
+    компонента в `_launch_tick` (анимация «Запуск.», `LAUNCH_TIMEOUT_MS`), либо `_stop_all()`
+    останавливает всё запущенное в фоновом потоке («Остановка...»); `_refresh_running()` обновляет
+    `_is_running`/`_tg_running`, кнопку и трей (зелёная точка, если работает хотя бы один
+    компонент); `_refresh_telegram_state()` обновляет кнопку «Открыть в Telegram», доступность
+    переключателей и кнопку обновления TgWsProxy; `_poll_running`
+    раз в секунду. Трей-меню: при запущенном только TgWsProxy заголовок «Запущено: Telegram».
     Опрос `runner.status()` раз в секунду; обновления — в daemon-потоке, UI через `root.after(0, ...)`.
     Лог winws2 пишется во временный `%TEMP%\zapret_gui_winws_<pid>.log` (через `--debug=@<файл>`),
     `_poll_winws_log` каждые 200 мс дочитывает его (смещение сбрасывается при смене
     `debug_log_serial`) и добавляет в `LogsTab`; в `%APPDATA%` логи не сохраняются.
-  - `ui/strategies_tab.py` — `StrategiesTab`: содержимое вкладки выбора стратегии (заголовок,
-    строка выбора с `NestedDropdown` и кнопкой-иконкой папки `\uED25`, крупная кнопка
-    «Запустить»/«Остановить» 286×42 — зелёная/красная/серая неактивная, красная кнопка
-    «Обновить: <текущая> → <новая>» 286×36 над ней; тексты `INFO_TITLE`/`INFO_TEXT`). После нажатия
-    «Запустить» кнопка становится неактивной серой и показывает анимированные «Запуск.»/«Запуск..»/
-    «Запуск...» (`LAUNCH_ANIMATION_MS = 350`), пока не появится `winws2.exe` (опрос в
-    `_launch_tick`); при таймауте `LAUNCH_TIMEOUT_MS = 20000` кнопка возвращается в «Запустить»
-    с предупреждением, при успехе — в красную «Остановить».
-    Содержимое всех вкладок выровнено по левому верхнему краю с отступами `PAGE_PAD_X = 32`,
-    `PAGE_PAD_Y = 28` (не по центру).
+  - `ui/strategies_tab.py` — `StrategiesTab`: главная вкладка из двух колонок (разделены
+    `COLOR_SEPARATOR`), без заголовков/статусных подписей: в строке 0 сверху всегда стоят кнопки
+    обновления 218×36 — слева Zapret (красная активная «Обновить Zapret» или зелёная
+    неактивная «Zapret актуален»), справа TgWsProxy (красная активная «Обновить TgWsProxy» /
+    «Скачивание... N%» или зелёная неактивная «TgWsProxy актуален»); ниже в строке 1 слева кнопка
+    выбора стратегии (`NestedDropdown`, 218 px; `set_strategy_enabled` делает её неактивной, если
+    Zapret не установлен), справа напротив неё кнопка «Открыть в Telegram» (активна при запущенном
+    TgWsProxy); в строке 2 — переключатели
+    «Запускать Zapret» и «Запускать TgWsProxy» (`apply_switch_availability` отключает и сбрасывает
+    недоступный переключатель). Внизу контейнера (`side="bottom"`) горизонтальный разделитель и
+    единая кнопка «Запустить»/«Остановить» 286×42 по центру (зелёная/красная/серая неактивная;
+    `MAIN_RUN_BOTTOM_PAD`) — прижата к низу; при запуске анимированные «Запуск.»/«Запуск..»/
+    «Запуск...» (`LAUNCH_ANIMATION_MS = 350`), при остановке «Остановка...». Имя в кнопке выбора
+    сокращается (`display_name`: без `general`/`.bat`/скобок, до 20 символов), полное имя остаётся
+    в выпадающем меню. Тексты `INFO_TITLE`/`INFO_TEXT` для подсказки. Содержимое вкладок — с
+    отступами `PAGE_PAD_X = 32`, `PAGE_PAD_Y = 28`.
   - `ui/search_tab.py` — `SearchTab`: содержимое вкладки поиска (переключатели Discord/YouTube/
     Google/Cloudflare с сохранением в `settings.json` → `check_services`; кнопка «Проверить
     стратегии»/«Остановить проверку» 286×34; под ней `check_result` для сообщений или зелёная
@@ -139,7 +199,9 @@ GUI-оболочка (Python 3.13 + CustomTkinter) для Zapret `Flowseal/zapre
 - `%APPDATA%\ZapretGUI\zapret\` — установленный Zapret: 24 `general*.bat`, `service.bat`,
   `bin\` (winws2.exe с `requireAdministrator`, WinDivert, *.bin), `lists\`, `lua\`, `utils\`.
   Пользовательские списки — `lists\*-user.txt`.
-- `%APPDATA%\ZapretGUI\data\settings.json` — `last_bat` (последняя выбранная стратегия).
+- `%APPDATA%\ZapretGUI\data\settings.json` — `last_bat` (последняя выбранная стратегия),
+  `check_services`, `run_toggles` (`zapret`/`tgws`); у TgWsProxy свои данные в
+  `%APPDATA%\ZapretGUI\tgws\TgWsProxy_data` (при запуске из нашего GUI, портативный режим).
 - `general*.bat` сам вызывает `service.bat` (status/update/game/youtube/user lists) и делает
   `start "zapret: ..." /min bin\winws2.exe ...`; `cmd` после этого завершается, остаётся
   `winws2.exe`. На этом ПК `ConsentPromptBehaviorAdmin=0` — повышение прав происходит без
@@ -151,8 +213,9 @@ GUI-оболочка (Python 3.13 + CustomTkinter) для Zapret `Flowseal/zapre
 1. `winws2.exe` запускается с правами администратора: из обычного процесса
    `taskkill`/`TerminateProcess` дают «Отказано в доступе»; поэтому в `ZapretRunner.stop()`
    используется `ShellExecuteW("runas")` + `taskkill`.
-2. Обновление при запущенном `winws2.exe` может упасть (занятые файлы в `bin\`); остановки
-   перед обновлением в коде нет.
+2. Обновление при запущенном `winws2.exe`: перед копированием файлов (`stage_cb("copy")`)
+   стратегия останавливается, после обновления перезапускается; если остановить не удалось —
+   обновление прерывается с ошибкой (занятые файлы в `bin\`).
 3. Фокус в `NestedDropdown` хрупкий — после любых правок меню проверять открытие/закрытие/
    выбор пункта/скролл (отложенная проверка `FocusOut` уже спасает выбор при клике).
 4. Tk-виджеты обновлять только из главного потока; рабочие потоки используют `root.after(0, ...)`.

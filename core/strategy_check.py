@@ -9,7 +9,11 @@ import re
 import shutil
 import subprocess
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import (
+    ThreadPoolExecutor,
+    TimeoutError as FuturesTimeoutError,
+    as_completed,
+)
 
 from core.runner import ZapretRunner
 from core.strategies import StrategyRepository
@@ -43,8 +47,17 @@ URL_TESTS = (
 _CURL_TIMEOUT = 4
 _CURL_CONNECT_TIMEOUT = 2
 _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+DEFAULT_CHECK_TIMEOUT = 15.0
 
 SERVICES = ("Discord", "YouTube", "Google", "Cloudflare")
+
+
+class _NonBlockingPool(ThreadPoolExecutor):
+    """Пул, который при выходе не ждёт зависших проверок (жёсткий таймаут)."""
+
+    def __exit__(self, exc_type, exc, tb):
+        self.shutdown(wait=False, cancel_futures=True)
+        return False
 
 
 def service_for_target(name):
@@ -58,11 +71,15 @@ def service_for_target(name):
 class StrategyChecker:
     """Проверяет стратегии general*.bat и отдаёт текст лога через on_log."""
 
-    def __init__(self, zapret_dir, runner=None, strategies=None, max_workers=24):
+    def __init__(
+        self, zapret_dir, runner=None, strategies=None, max_workers=24,
+        check_timeout=DEFAULT_CHECK_TIMEOUT,
+    ):
         self.zapret_dir = zapret_dir
         self.strategies = strategies or StrategyRepository(zapret_dir)
         self.runner = runner or ZapretRunner(zapret_dir, self.strategies)
         self.max_workers = max_workers
+        self.check_timeout = float(check_timeout)
         self.curl = shutil.which("curl.exe") or shutil.which("curl") or "curl.exe"
         self._results = []
         self.selected_services = []
@@ -289,7 +306,7 @@ class StrategyChecker:
         cancelled = False
         found = None
         try:
-            with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
+            with _NonBlockingPool(max_workers=self.max_workers) as pool:
                 for idx, name in enumerate(bats, 1):
                     if cancel_event is not None and cancel_event.is_set():
                         cancelled = True
@@ -335,23 +352,60 @@ class StrategyChecker:
                         for i in range(len(targets))
                     }
                     done_checks = 0
-                    for fut in as_completed(futures):
-                        ti, key = futures[fut]
-                        try:
-                            value = fut.result()
-                        except Exception:
-                            value = f"{key}:ERROR" if key != "PING" else "Timeout"
-                        if key == "PING":
-                            per_target[ti]["ping"] = value
-                        else:
-                            per_target[ti]["tokens"].append((key, value))
-                        done_checks += 1
-                        report_progress(
-                            name, targets[ti]["name"], value,
-                            done_checks, total_checks,
-                        )
+                    processed = set()
+                    timed_out = False
+                    try:
+                        for fut in as_completed(futures, timeout=self.check_timeout):
+                            processed.add(fut)
+                            ti, key = futures[fut]
+                            try:
+                                value = fut.result()
+                            except Exception:
+                                value = (
+                                    f"{key}:ERROR" if key != "PING" else "Timeout"
+                                )
+                            if key == "PING":
+                                per_target[ti]["ping"] = value
+                            else:
+                                per_target[ti]["tokens"].append((key, value))
+                            done_checks += 1
+                            report_progress(
+                                name, targets[ti]["name"], value,
+                                done_checks, total_checks,
+                            )
+                    except FuturesTimeoutError:
+                        # Жёсткий лимит на стратегию: не ждём зависшие проверки
+                        timed_out = True
+                        for fut, (ti, key) in futures.items():
+                            if fut in processed:
+                                continue
+                            value = None
+                            if fut.done() and not fut.cancelled():
+                                try:
+                                    value = fut.result()
+                                except Exception:
+                                    value = None
+                            if value is None:
+                                fut.cancel()
+                                value = (
+                                    f"{key}:ERROR" if key != "PING" else "Timeout"
+                                )
+                            if key == "PING":
+                                per_target[ti]["ping"] = value
+                            else:
+                                per_target[ti]["tokens"].append((key, value))
+                            done_checks += 1
+                            report_progress(
+                                name, targets[ti]["name"], value,
+                                done_checks, total_checks,
+                            )
 
                     lines = [f"--- [{idx}/{total}] {name} ---"]
+                    if timed_out:
+                        lines.append(
+                            f"  > Превышено время проверки стратегии "
+                            f"({self.check_timeout:g} с) — часть проверок не завершилась"
+                        )
                     ok_count = 0
                     fail_count = 0
                     ping_ok = 0

@@ -60,3 +60,15 @@ def set_check_services(values):
     settings = load_settings()
     settings["check_services"] = {str(k): bool(v) for k, v in values.items()}
     save_settings(settings)
+
+
+def get_run_toggles():
+    """Сохранённые переключатели «Запускать Zapret/TgWsProxy»."""
+    value = load_settings().get("run_toggles")
+    return value if isinstance(value, dict) else {}
+
+
+def set_run_toggles(values):
+    settings = load_settings()
+    settings["run_toggles"] = {str(k): bool(v) for k, v in values.items()}
+    save_settings(settings)

@@ -31,7 +31,8 @@ GUI-оболочка (Python 3.13 + CustomTkinter) для Zapret `Flowseal/zapre
   (`assets/icon.ico`, `iconbitmap`, AppUserModelID `ZapretGUI`), `MainWindow(app, get_zapret_dir())`,
   `window.start_tray()`. При `--launch-hidden <exe> <args...>` работает как скрытый лаунчер
   `core/hidden_launcher.py` (проверка одноэкземплярности не выполняется).
-- `assets/icon.png`, `assets/icon.ico` — иконка: синий скруглённый квадрат с белой «Z» без точки
+- `assets/icon.png`, `assets/icon.ico` — иконка: синий скруглённый квадрат с белой руной Альгиз
+  (`ᛉ`, читается как «з»; рисуется геометрически `_draw_algiz` в `ui/widgets/icon.py`), без точки
   (градиент `COLOR_ICON_TOP`→`COLOR_ICON_BOTTOM`, `render_app_icon`). Статусные иконки трея/меню —
   `make_status_icon(running)` (красная точка — не запущено, зелёная — запущено).
 - `core/` — внутренняя логика (без Tkinter):

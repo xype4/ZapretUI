@@ -21,8 +21,30 @@ def _mix(c1, c2, t):
     return tuple(int(c1[i] + (c2[i] - c1[i]) * t) for i in range(3))
 
 
+def _rounded_line(draw, start, end, width, fill):
+    draw.line([start, end], fill=fill, width=width)
+    r = width / 2.0
+    for x, y in (start, end):
+        draw.ellipse([x - r, y - r, x + r, y + r], fill=fill)
+
+
+def _draw_algiz(draw, size, color):
+    """Руна Альгиз (ᛉ): центральный стебель и две расходящиеся вверх ветви."""
+    S = size
+    cx = S * 0.5
+    stroke = max(2, int(S * 0.125))
+    stem_top = (cx, S * 0.175)
+    stem_bottom = (cx, S * 0.805)
+    joint = (cx, S * 0.555)
+    arm_left = (S * 0.255, S * 0.235)
+    arm_right = (S * 0.745, S * 0.235)
+    _rounded_line(draw, stem_bottom, stem_top, stroke, color)
+    _rounded_line(draw, joint, arm_left, stroke, color)
+    _rounded_line(draw, joint, arm_right, stroke, color)
+
+
 def _draw_icon(render_size, dot_color=None):
-    """Рисует иконку в высоком разрешении: синий скруглённый квадрат, белая Z, точка."""
+    """Рисует иконку в высоком разрешении: синий скруглённый квадрат, руна Альгиз, точка."""
     S = render_size
     image = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     top = ImageColor.getrgb(theme.COLOR_ICON_TOP)
@@ -49,16 +71,8 @@ def _draw_icon(render_size, dot_color=None):
         width=max(1, int(S * 0.012)),
     )
 
-    # Белая буква Z, отцентрированная по чернилам
-    try:
-        font = ImageFont.truetype(theme.FONT_FILE_BOLD, int(S * 0.66))
-    except OSError:
-        font = ImageFont.load_default()
-    left, top_b, right, bottom_b = draw.textbbox((0, 0), "Z", font=font)
-    tw, th = right - left, bottom_b - top_b
-    tx = (S - tw) / 2.0 - left
-    ty = (S - th) / 2.0 - top_b - S * 0.01
-    draw.text((tx, ty), "Z", font=font, fill=_rgba(theme.COLOR_WHITE))
+    # Белая руна Альгиз (читается как «з»)
+    _draw_algiz(draw, S, _rgba(theme.COLOR_WHITE))
 
     if dot_color:
         cx = S * 0.79
